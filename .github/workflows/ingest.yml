@@ -1,0 +1,54 @@
+# Fetches every source once per US trading day and writes to the S3-compatible bucket in FP_STORE.
+# The runner keeps nothing. A failed source or a quarantined snapshot fails the run, and GitHub notifies by email.
+name: Ingest
+on:
+  schedule:
+    - cron: "17 23 * * 1-5" # UTC: after the US close all year round (07:17 the next morning in Taipei)
+  workflow_dispatch:
+    inputs:
+      sources:
+        description: "Sources, separated by spaces (empty = all)"
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: ingest # two runs must not write state/ at the same time
+  cancel-in-progress: false
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      FP_STORE: ${{ secrets.FP_STORE }}
+      S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto # what R2 expects
+      # boto3 adds newer checksums by default, which not every S3-compatible service accepts
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+      SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+      SOURCES: ${{ inputs.sources }}
+    steps:
+      - name: Check settings
+        run: |
+          missing=""
+          for v in FP_STORE S3_ENDPOINT AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY FRED_API_KEY SEC_USER_AGENT; do
+            [ -n "${!v}" ] || missing="$missing $v"
+          done
+          [ -z "$missing" ] || { echo "::error::missing repository secrets:$missing"; exit 1; }
+          # anything else would be written to the runner's disk and lost
+          case "$FP_STORE" in s3://*) ;; *) echo "::error::FP_STORE must start with s3://"; exit 1 ;; esac
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -q -r requirements.txt && make artifact
+      - name: Ingest
+        run: |
+          read -ra sources <<< "$SOURCES"
+          python dist/fp.pyz ingest "${sources[@]}"
+      - name: Status
+        if: always() && !cancelled()
+        run: |
+          { echo '```'; python dist/fp.pyz status; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"

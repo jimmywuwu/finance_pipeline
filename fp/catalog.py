@@ -14,11 +14,11 @@ from .storage import S3Store, Store
 def connect(store: Store, db: str = ":memory:") -> duckdb.DuckDBPyConnection:
     con = duckdb.connect(db)
     if isinstance(store, S3Store):
-        con.execute("LOAD httpfs")
+        con.execute("INSTALL httpfs; LOAD httpfs")  # INSTALL does nothing when it is already there
         ep = urlparse(store.endpoint or "https://s3.amazonaws.com")
         con.execute(f"""CREATE OR REPLACE SECRET lake (TYPE s3, KEY_ID '{os.environ.get("AWS_ACCESS_KEY_ID", "")}',
             SECRET '{os.environ.get("AWS_SECRET_ACCESS_KEY", "")}', ENDPOINT '{ep.netloc}', URL_STYLE 'path',
-            USE_SSL {str(ep.scheme == "https").lower()}, REGION 'us-east-1')""")
+            USE_SSL {str(ep.scheme == "https").lower()}, REGION '{os.environ.get("AWS_DEFAULT_REGION", "us-east-1")}')""")
     con.execute("CREATE SCHEMA IF NOT EXISTS ods; CREATE SCHEMA IF NOT EXISTS meta")
     return con
 

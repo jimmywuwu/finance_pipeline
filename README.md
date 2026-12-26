@@ -45,6 +45,27 @@ export FRED_API_KEY=...                    # FRED 官方 API，免費申請；�
 
 範圍定義在 `fp/universe.py`。
 
+## 每天自動更新（GitHub Actions + Cloudflare R2）
+
+`.github/workflows/ingest.yml` 在週一到週五 23:17 UTC（台北隔天 07:17）抓取全部來源，寫進 R2。也可以到 Actions 頁手動執行。有來源失敗或快照被隔離時，該次執行會失敗，GitHub 會寄信通知。
+
+設定一次即可：
+
+1. 在 Cloudflare R2 建一個私有 bucket，例如 `finance-lake`，並建立只能存取它的 API token（Object Read & Write）。
+2. 在 GitHub repo 的 Settings → Secrets and variables → Actions 新增：
+
+| Secret | 值 |
+|---|---|
+| `FP_STORE` | `s3://finance-lake` |
+| `S3_ENDPOINT` | `https://<帳號 ID>.r2.cloudflarestorage.com` |
+| `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY` | R2 API token 的兩個值 |
+| `FRED_API_KEY` | FRED 的 key |
+| `SEC_USER_AGENT` | `finance-pipeline <你的聯絡 email>` |
+
+在自己的電腦查資料：export 上表前四項，加上 `AWS_DEFAULT_REGION=auto`，再執行 `fp sql` 或 `fp catalog`。
+
+公開 repo 連續 60 天沒有活動時，GitHub 會停用排程，要到 Actions 頁重新啟用。
+
 ## 在 dataplatform 上執行
 
 `make artifact` 產出 `dist/fp.pyz`，上傳後建立 `python-batch` 任務：參數 `ingest`，`conf` 設 `FP_STORE=s3://finance-lake`，`secrets` 填 `job-finance`（一個 Kubernetes Secret，內含 `FRED_API_KEY` 和 `SEC_USER_AGENT`）。

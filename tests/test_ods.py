@@ -193,3 +193,24 @@ def test_aborted_run_is_recorded_as_failed(lake):
     with pytest.raises(SystemExit):
         run(Config("", None, None, "k"), lake, [Killed()], run_id="r1")
     assert json.loads(lake.get("runs/r1.json"))["status"] == "failed"
+
+
+def test_truncated_download_is_retried(monkeypatch):
+    import gzip
+    import http.client
+    import io
+    import urllib.request
+    good = gzip.compress(b"payload" * 100, mtime=0)
+
+    class Resp(io.BytesIO):
+        status = 200
+        headers = {"Content-Encoding": "gzip"}
+
+    class Cut(Resp):
+        def read(self, *a):
+            raise http.client.IncompleteRead(b"x", 10)
+
+    replies = [Cut(), Resp(good[:-12]), Resp(good)]
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: replies.pop(0))
+    r = Http(sleep=lambda s: None).get("https://example.com/x", {})
+    assert r.body == b"payload" * 100 and r.attempts == 3

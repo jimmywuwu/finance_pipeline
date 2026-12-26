@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import gzip
+import http.client
 import random
 import threading
 import time
 import urllib.error
 import urllib.request
+import zlib
 from dataclasses import dataclass, field
 from urllib.parse import urlencode, urlparse
 
@@ -68,8 +70,9 @@ class Http:
                     raise last_err
                 retry_after = e.headers.get("Retry-After") if e.headers else None
                 delay = float(retry_after) if retry_after and retry_after.isdigit() else None
-            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
-                last_err, delay = HttpError(f"network error for {url}: {e}", None, attempt), None
+            # HTTPException / EOFError / BadGzipFile / zlib.error: the body was cut off or damaged on the way
+            except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, EOFError, gzip.BadGzipFile, zlib.error) as e:
+                last_err, delay = HttpError(f"network error for {url}: {e!r}", None, attempt), None
             if attempt < self.max_attempts:
                 self.sleep(delay if delay is not None else min(60.0, 2 ** attempt + random.random()))
         last_err.attempts = self.max_attempts
