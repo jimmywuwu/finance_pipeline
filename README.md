@@ -2,7 +2,7 @@
 
 以 Marvell（MRVL）為核心的投資數倉，目標是讓 Greenblatt、Graham、O'Neil、Lynch、Buffett、Marks、Dalio、Fisher、Simons 九種投資框架共用同一套事實底座。運算用 DuckDB，排程與執行用 [dataplatform](https://github.com/jimmywuwu/dataplatform) 的 `python-batch` 任務。
 
-目前進度：**第 1 批 ODS**（SEC 代號對照、申報索引、XBRL 財報、Yahoo 價量、FRED 最小集合）。設計脈絡與下一步見 [HANDOFF.md](HANDOFF.md)。
+目前進度：**第 1 批 ODS**（SEC 代號對照、申報索引、XBRL 財報、Yahoo 價量、FRED 最小集合）。DWD、DWS 還沒設計。
 
 ## 分層（目前只有 ODS）
 
@@ -44,3 +44,15 @@ export FRED_API_KEY=...                    # FRED 官方 API，免費申請；�
 | `fred` | `fred_observation` | 必須是官方 API 的 JSON、未經轉換（units=lin）、觀測值沒有分頁缺漏、日期遞增、最新日期不能倒退；修訂值會記警告 |
 
 範圍定義在 `fp/universe.py`。
+
+## 在 dataplatform 上執行
+
+`make artifact` 產出 `dist/fp.pyz`，上傳後建立 `python-batch` 任務：參數 `ingest`，`conf` 設 `FP_STORE=s3://finance-lake`，`secrets` 填 `job-finance`（一個 Kubernetes Secret，內含 `FRED_API_KEY` 和 `SEC_USER_AGENT`）。
+
+## 已知限制
+
+- FRED 的回應帶有當天日期，所以每個序列每天都會多一份快照，數值沒變也一樣。看目前的值用 `ods.fred_observation_latest`。
+- `BAMLH0A0HYM2` 在 FRED 上只有近三年，長期信用利差用 `BAA10Y`。
+- Yahoo 是唯一的價格來源，沒有第二來源可交叉比對；它的收盤價已做分割調整，所以欄位叫 `close_split_adj`。
+- XBRL 從 2009 年開始，更早的財報不在 `sec_fact`。
+- 同業只抓目前的 CIK。AVGO 在 2018 年換過註冊主體，之前的申報沒有涵蓋；MRVL 的新舊兩個 CIK 都有。
