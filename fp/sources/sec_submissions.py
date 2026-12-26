@@ -2,7 +2,7 @@
 import json
 
 from .base import CheckResult, Source, Target, require
-from .sec_common import universe_ciks
+from .sec_common import SEC_NEEDS, universe_ciks
 
 FILING_COLS = {
     "accessionNumber": ("accession_number", "VARCHAR"), "form": ("form", "VARCHAR"), "filingDate": ("filing_date", "DATE"),
@@ -20,7 +20,7 @@ def _blank(v):
 class SecSubmissions(Source):
     name = "sec_submissions"
     parser_version = "1"
-    needs_sec_agent = True
+    needs = SEC_NEEDS
     tables = {
         "sec_company": {
             "cik": "BIGINT", "name": "VARCHAR", "entity_type": "VARCHAR", "sic": "VARCHAR", "sic_description": "VARCHAR",

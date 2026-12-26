@@ -21,6 +21,7 @@ runs/       每次執行的摘要（程式版本、平台 instance id、各來�
 make venv && make test
 export FP_STORE=./lake                     # 或 s3://finance-lake（需要 S3_ENDPOINT 與 AWS_*）
 export SEC_USER_AGENT="finance-pipeline <你的聯絡 email>"   # SEC 要求；自己設定，不要寫進 repo
+export FRED_API_KEY=...                    # FRED 官方 API，免費申請；自己設定，不要寫進 repo
 .venv/bin/python -m fp ingest              # 全部來源，依相依順序
 .venv/bin/python -m fp ingest yahoo_prices --only MRVL,^SOX
 .venv/bin/python -m fp status
@@ -40,6 +41,6 @@ export SEC_USER_AGENT="finance-pipeline <你的聯絡 email>"   # SEC 要求；�
 | `sec_submissions` | `sec_company`、`sec_filing` | 陣列長度一致、CIK 相符、申報數不能減少、accession 不重複 |
 | `sec_companyfacts` | `sec_fact` | CIK 相符、fact 必要欄位齊全、筆數下降超過 5% 就隔離、最新申報日不能倒退 |
 | `yahoo_prices` | `price_bar`、`corporate_action` | 代號相符、OHLC 合理、歷史不能縮短、和上一份快照重疊期間的收盤價差距要在 1% 內（新的分割會自動換算） |
-| `fred` | `fred_observation` | 必須是 CSV（不能是 HTML）、表頭正確、最新日期不能倒退；修訂值會記警告 |
+| `fred` | `fred_observation` | 必須是官方 API 的 JSON、未經轉換（units=lin）、觀測值沒有分頁缺漏、日期遞增、最新日期不能倒退；修訂值會記警告 |
 
 範圍定義在 `fp/universe.py`。

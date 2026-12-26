@@ -7,7 +7,7 @@
   fp catalog [--db FILE]                    write a DuckDB file with views over the lake
   fp sql "SELECT ..."                       query the lake through the catalog
 
-Configuration comes from the environment: FP_STORE, S3_ENDPOINT, SEC_USER_AGENT, AWS_* (see README).
+Configuration comes from the environment: FP_STORE, S3_ENDPOINT, SEC_USER_AGENT, FRED_API_KEY, AWS_* (see README).
 """
 from __future__ import annotations
 

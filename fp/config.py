@@ -10,6 +10,7 @@ class Config:
     store: str  # local directory or s3://bucket[/prefix]
     s3_endpoint: str | None
     sec_user_agent: str | None  # SEC asks automated clients to identify themselves with a contact address
+    fred_api_key: str | None = None
 
     @staticmethod
     def from_env() -> "Config":
@@ -17,6 +18,7 @@ class Config:
             store=os.environ.get("FP_STORE", "./lake"),
             s3_endpoint=os.environ.get("S3_ENDPOINT") or None,
             sec_user_agent=os.environ.get("SEC_USER_AGENT") or None,
+            fred_api_key=os.environ.get("FRED_API_KEY", "").strip() or None,
         )
 
 

@@ -134,7 +134,7 @@ class Engine:
     def fetch(self, src: Source, t: Target) -> tuple[str, bytes, str, bool] | None:
         rec = {"run_id": self.ctx.run_id, "source": src.name, "target": t.key, "url": t.url, "requested_at": utcnow(), "code_version": code_version()}
         try:
-            r = self.ctx.http.get(t.url, t.headers)
+            r = self.ctx.http.get(t.url, t.headers, t.secret_query)
         except HttpError as e:
             rec.update(outcome="error", status=e.status, attempts=e.attempts, error=str(e))
             self.fetch_log.add(rec)
@@ -257,14 +257,18 @@ def run(cfg: Config, store: Store, sources: list[Source], only: set[str] | None 
                "sources": {}, "status": "running"}
     try:
         for src in sources:
-            if src.needs_sec_agent and not cfg.sec_user_agent and not replay:
-                summary["sources"][src.name] = {"error": "SEC_USER_AGENT is not set (SEC requires a contact in the User-Agent)"}
+            missing = [msg for f, msg in src.needs.items() if not getattr(cfg, f)]
+            if missing and not replay:
+                summary["sources"][src.name] = {"error": "; ".join(missing)}
                 continue
             try:
                 o = eng.reparse(src) if replay else eng.ingest(src, only)
                 summary["sources"][src.name] = o.__dict__ | {"ok": not o.failed()}
             except ContractError as e:  # e.g. a dependency (ticker map) is missing
                 summary["sources"][src.name] = {"error": str(e)}
+            except BaseException as e:  # crash or SIGTERM: the run record must not read "succeeded"
+                summary["sources"][src.name] = {"error": f"aborted: {e!r}"}
+                raise
             finally:
                 eng.close()
     finally:

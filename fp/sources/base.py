@@ -18,6 +18,8 @@ class Target:
     url: str
     ext: str = "json"
     headers: dict = field(default_factory=dict, hash=False, compare=False)
+    # credentials the API only accepts in the query string; sent, but never part of `url`, which is logged and stored
+    secret_query: dict = field(default_factory=dict, hash=False, compare=False, repr=False)
 
 
 @dataclass
@@ -32,7 +34,7 @@ class Source:
     parser_version: str
     # table -> ordered {column: duckdb type}; lineage columns are added by the engine
     tables: dict[str, dict[str, str]]
-    needs_sec_agent = False
+    needs: dict[str, str] = {}  # Config field that must be set to fetch -> message when it is not
 
     def targets(self, ctx) -> list[Target]:
         raise NotImplementedError

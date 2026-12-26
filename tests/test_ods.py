@@ -6,7 +6,7 @@ import pytest
 
 from fp.catalog import build
 from fp.config import Config
-from fp.http import HttpError, Response
+from fp.http import Http, HttpError, Response
 from fp.ods import Context, Engine, run
 from fp.sources.fred import Fred
 from fp.sources.yahoo_prices import YahooPrices
@@ -22,11 +22,17 @@ def yahoo_payload(sym, closes, start=1_700_000_000, splits=None):
                                   "close": closes, "volume": [1000] * len(closes)}], "adjclose": [{"adjclose": closes}]}}]}}).encode()
 
 
+def fred_payload(values, asof="2024-01-05", **over):
+    obs = [{"realtime_start": asof, "realtime_end": asof, "date": d, "value": v} for d, v in values]
+    return json.dumps({"realtime_start": asof, "realtime_end": asof, "units": "lin", "count": len(obs), "offset": 0,
+                       "limit": 100000, "observations": obs, **over}).encode()
+
+
 class FakeHttp:
     def __init__(self, routes):
         self.routes = routes  # url substring -> bytes | Exception
 
-    def get(self, url, headers):
+    def get(self, url, headers, secret_query=None):
         for k, v in self.routes.items():
             if k in url:
                 if isinstance(v, Exception):
@@ -52,7 +58,7 @@ def lake(tmp_path):
 
 def ingest(lake, routes, src, run_id):
     import fp.ods as ods
-    ctx = Context(Config(store="", s3_endpoint=None, sec_user_agent=None), lake, run_id, http=FakeHttp(routes))
+    ctx = Context(Config(store="", s3_endpoint=None, sec_user_agent=None, fred_api_key="SECRETKEY"), lake, run_id, http=FakeHttp(routes))
     eng = Engine(ctx)
     out = eng.ingest(src)
     eng.close()
@@ -120,10 +126,10 @@ def test_fetch_error_is_logged_and_fails_run(lake):
 
 
 def test_reparse_rebuilds_from_raw_only(lake):
-    csv1 = b"observation_date,DGS10\n2024-01-02,3.95\n2024-01-03,.\n"
-    csv2 = csv1 + b"2024-01-04,3.99\n"
-    ingest(lake, {"DGS10": csv1}, OneSeries(), "r1")
-    ingest(lake, {"DGS10": csv2}, OneSeries(), "r2")
+    obs = [("2024-01-02", "3.95"), ("2024-01-03", "."), ("2024-01-04", "3.99")]
+    snap1, snap2 = fred_payload(obs[:2]), fred_payload(obs, asof="2024-01-06")
+    ingest(lake, {"DGS10": snap1}, OneSeries(), "r1")
+    ingest(lake, {"DGS10": snap2}, OneSeries(), "r2")
     con, _ = build(lake)
     before = con.sql("SELECT * EXCLUDE (_run_id) FROM ods.fred_observation ORDER BY ALL").fetchall()
     for k in files(lake, "ods/") + files(lake, "state/"):
@@ -145,3 +151,45 @@ def test_reparse_rebuilds_from_raw_only(lake):
 def test_fred_rejects_html(lake):
     o = ingest(lake, {"DGS10": b"<!DOCTYPE html><html>blocked</html>"}, OneSeries(), "r1")
     assert o.quarantined == 1
+
+
+@pytest.mark.parametrize("over", [{"count": 5}, {"units": "pch"}, {"observations": []}])
+def test_fred_rejects_partial_or_transformed_payload(lake, over):
+    o = ingest(lake, {"DGS10": fred_payload([("2024-01-02", "3.95")], **over)}, OneSeries(), "r1")
+    assert o.quarantined == 1 and not files(lake, "ods/fred_observation/")
+
+
+def test_fred_key_is_sent_but_never_stored(lake, monkeypatch):
+    import io
+    import urllib.error
+    import urllib.request
+    sent = []
+
+    def urlopen(req, timeout):
+        sent.append(req.full_url)
+        raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO())
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    ctx = Context(Config("", None, None, "SECRETKEY"), lake, "r1", http=Http(sleep=lambda s: None))
+    eng = Engine(ctx)
+    assert eng.ingest(OneSeries()).fetch_errors == 1
+    eng.close()
+    ingest(lake, {"DGS10": fred_payload([("2024-01-02", "3.95")])}, OneSeries(), "r2")
+    assert sent[0].endswith("&api_key=SECRETKEY")
+    assert "SECRETKEY" not in repr(OneSeries().targets(ctx))
+    assert len(files(lake, "")) > 4 and not [k for k in files(lake, "") if b"SECRETKEY" in lake.get(k)]
+
+
+def test_missing_key_fails_the_run(lake):
+    s = run(Config("", None, None), lake, [OneSeries()])
+    assert s["status"] == "failed" and "FRED_API_KEY" in s["sources"]["fred"]["error"]
+
+
+def test_aborted_run_is_recorded_as_failed(lake):
+    class Killed(OneSeries):
+        def targets(self, ctx):
+            raise SystemExit(143)  # what the SIGTERM handler does
+
+    with pytest.raises(SystemExit):
+        run(Config("", None, None, "k"), lake, [Killed()], run_id="r1")
+    assert json.loads(lake.get("runs/r1.json"))["status"] == "failed"

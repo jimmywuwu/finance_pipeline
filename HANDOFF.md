@@ -19,8 +19,8 @@
 
 ## 現在的狀態
 
-**已完成，8 個離線測試通過（`make test`）**：
-- 引擎：`fp/ods.py`，包含冪等重跑、記錄「內容沒變」、隔離、人工放行、從 raw 重建，以及 SIGTERM 時仍會寫出 run 紀錄。
+**已完成，14 個離線測試通過（`make test`）**：
+- 引擎：`fp/ods.py`，包含冪等重跑、記錄「內容沒變」、隔離、人工放行、從 raw 重建，以及 SIGTERM 或崩潰時仍會寫出 run 紀錄（狀態為 `failed`）。
 - 5 個來源：`fp/sources/*`。
 - DuckDB 目錄：`fp/catalog.py`，建立 `ods.*`、`ods.*_latest`、`meta.*` 這幾組 views。
 - CLI：`fp/__main__.py`。
@@ -28,16 +28,19 @@
 
 **對真實資料的驗證（本機，有限）**：
 - yahoo_prices 的 MRVL 和 ^SOX 都通過。MRVL 有 6661 根日 K，從 2000-06-30 到 2026-12-24；2004 和 2006 年的 2:1 分割都有正確抓到。
+- fred（2026-12-26 改用官方 API，`parser_version` 2）：**還沒用真實的 key 跑過**。已確認的部分：
+  - Python 從雲端 session 連得到 `api.stlouisfed.org`，假 key 會很快得到 HTTP 400，不會逾時。那裡的連線經過 proxy，所以使用者本機和 kind pod 的 TLS 行為還要各自確認。
+  - 用 curl 抓 14 個序列的 CSV，轉成 API 的格式後都能通過 parser，序列代號都有效。
 - **SEC 的三個來源還沒對真實資料跑過**，因為需要使用者設定 `SEC_USER_AGENT`。
   - 先前用 curl 確認過：Marvell 新 CIK 是 1835632、舊 CIK 是 1058057。舊 CIK 有一個額外的申報頁 `CIK0001058057-submissions-001.json`（2000 到 2008 年），`expand()` 會自動跟進抓取。
 - **還沒在 dataplatform 上實際跑過**：runtime image 已經 load 進 kind，但 pyz 還沒上傳到 S3，也還沒建任務。
 
 ## 已知問題，依優先順序
 
-1. **FRED 從 Python 連會逾時**。curl 可以，`urllib` 的 TLS 連線會卡到讀取逾時，換 User-Agent 也沒用，很可能是 CDN 依 TLS 指紋擋掉。可選的修法：
-   - (a) 改用官方 `api.stlouisfed.org`。要申請免費 API key，而第 3 批的 ALFRED 歷史版本本來就需要它。這是我的建議。
-   - (b) 在 runtime image 裝 curl，用 subprocess 抓。
-   - 不管選哪個，`fred` 的 `parser_version` 和 raw 格式都會改變；JSON API 要另寫 parser。
+1. **FRED 需要 `FRED_API_KEY`**（免費申請：https://fred.stlouisfed.org/docs/api/api_key.html ），和 `SEC_USER_AGENT` 一樣由使用者自己放進環境變數或 job conf。
+   - API 只接受 query string 裡的 key，所以 key 放在 `Target.secret_query`：會送出，但不會寫進 manifest、raw meta 或錯誤訊息（有測試）。
+   - 出現 HTTP 400 多半是 key 錯誤。
+   - API 回應帶有當天日期，所以每個序列每天都會多一份 raw 和 ODS 快照，就算數值沒變也一樣。要看目前的值請用 `ods.fred_observation_latest`。
 2. **Stooq 被 JS 驗證頁擋住**，所以原計畫的「Yahoo 失敗時切 Stooq 並交叉比對」不成立；api.nasdaq.com 也不通。目前 Yahoo 是單一來源，靠快照之間的連續性檢查來保護。第 2 批的 ODS-06（全市場價量）需要另找免費的批次來源。
 3. Yahoo 的 `close` 已經做過分割調整，所以 ODS 欄位命名為 `close_split_adj`。真正未調整的價格要在 DWD 用 `corporate_action` 反推。
 4. Peers 只抓目前的 CIK。AVGO 在 2018 年也換過註冊主體，第 2 批要像 MRVL 那樣在 `universe.py` 明確列出。
@@ -46,12 +49,12 @@
 
 ## 下一步
 
-1. 修 FRED（第 1 項），補測試，用真實資料跑一次 `fp ingest fred`。
+1. 使用者設定 `FRED_API_KEY` 後跑 `fp ingest fred`，確認 14 個序列都通過。
 2. 使用者設定 `SEC_USER_AGENT` 後跑 `fp ingest sec_tickers sec_submissions sec_companyfacts`。對 MRVL 的 `sec_fact` 做抽查：營收、`AmortizationOfIntangibleAssets`、存貨，以及 52/53 週會計年度的期間是否合理。
 3. 在 dataplatform 上跑起來：
    - 開 SeaweedFS 的 bucket `finance-lake`。
    - 把 `dist/fp.pyz` 上傳到 `s3://spark-artifacts/finance/fp.pyz`（透過 Files 頁或 API）。
-   - 建一個 `python-batch` 任務，參數為 `ingest`，conf 設 `FP_STORE=s3://finance-lake` 和 `SEC_USER_AGENT=...`（使用者自己填）。
+   - 建一個 `python-batch` 任務，參數為 `ingest`，conf 設 `FP_STORE=s3://finance-lake`、`SEC_USER_AGENT=...` 和 `FRED_API_KEY=...`（後兩個使用者自己填）。
    - 確認 kind 的 pod 能連外網。
 4. 排程：平台目前沒有 cron，只有資料欄位。短期可以寫 runner 呼叫 API，長期在平台上補 cron。
 5. 第 2 批：
