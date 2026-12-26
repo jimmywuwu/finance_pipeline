@@ -7,13 +7,23 @@
 ## 分層（目前只有 ODS）
 
 ```
-raw/        原始回應，以 sha256 定址，gzip，永不覆寫；旁邊的 .meta.json 記錄第一次看到的時間
+raw/        原始回應，以 sha256 定址，永不覆寫。第一份存完整檔，之後只存和它的差異（差異沒有明顯較小時就存完整檔）；.meta.json 記錄第一次看到的時間
 manifest/   fetch/、parse/ JSONL，每次抓取或解析一行，失敗與「內容沒變」也記錄
-ods/        <table>/parser=<v>/<sha>.parquet，每列帶血緣欄位 _raw_sha256 _target _parser_version _first_seen_at _run_id
+ods/        <table>/parser=<v>/<run>-<n>.parquet，只存有變動的列：_op 為 '+'（新增）或 '-'（移除），改值就是一減一加
 quarantine/ 沒通過契約或連續性檢查的快照與原因（不會進入 ODS）；人工放行時寫 .accepted.json
 state/      每個 target 最後一份被接受的快照摘要，供下一次比對
 runs/       每次執行的摘要（程式版本、平台 instance id、各來源結果）
 ```
+
+查詢時不必處理差異，用這三種：
+
+| 查詢 | 內容 |
+|---|---|
+| `ods.<表>_latest` | 目前的完整資料，平常用這個 |
+| `ods.<表>_asof('2027-01-31')` | 我們在那個時間點所知道的完整資料 |
+| `ods.<表>` | 變動紀錄本身（`-` 的列只有 `_row_id`，沒有欄位值） |
+
+每列的 `_raw_sha256`、`_first_seen_at` 指向第一次出現這個值的快照，`fp raw <來源> <sha>` 可以取出當時的原始回應。
 
 ## 使用
 
@@ -27,7 +37,7 @@ export FRED_API_KEY=...                    # FRED 官方 API，免費申請；�
 .venv/bin/python -m fp status
 .venv/bin/python -m fp sql "SELECT _target, count(*) FROM ods.price_bar_latest GROUP BY 1"
 .venv/bin/python -m fp catalog --db warehouse.duckdb   # 產生 views 檔，可用 duckdb CLI 開
-.venv/bin/python -m fp reparse fred        # 只靠 raw/ 重建 ODS（升 parser_version 時使用）
+.venv/bin/python -m fp reparse fred        # 只靠 raw/ 重建 ODS：升 parser_version、放行隔離的快照，或從舊格式升級時使用
 .venv/bin/python -m fp accept yahoo_prices <sha> --by jimmy --reason "..."   # 放行連續性檢查失敗的快照
 ```
 
@@ -68,11 +78,12 @@ export FRED_API_KEY=...                    # FRED 官方 API，免費申請；�
 
 ## 在 dataplatform 上執行
 
-`make artifact` 產出 `dist/fp.pyz`，上傳後建立 `python-batch` 任務：參數 `ingest`，`conf` 設 `FP_STORE=s3://finance-lake`，`secrets` 填 `job-finance`（一個 Kubernetes Secret，內含 `FRED_API_KEY` 和 `SEC_USER_AGENT`）。
+`make artifact` 產出 `dist/fp.pyz`，上傳後建立 `python-batch` 任務：參數 `ingest`，`conf` 設 `FP_STORE=s3://finance-lake`，記憶體設 `2g`，`secrets` 填 `job-finance`（一個 Kubernetes Secret，內含 `FRED_API_KEY` 和 `SEC_USER_AGENT`）。
 
 ## 已知限制
 
-- FRED 的回應帶有當天日期，所以每個序列每天都會多一份快照，數值沒變也一樣。看目前的值用 `ods.fred_observation_latest`。
+- FRED 的回應每列都帶當天日期，差異檔不會比較小，所以 raw 每天都存完整檔（14 個序列合計約幾百 KB）；ODS 不受影響。
+- Yahoo 在配息後會重算整段歷史的 `adj_close`，那一天該檔股票的列會全部更新一次。
 - `BAMLH0A0HYM2` 在 FRED 上只有近三年，長期信用利差用 `BAA10Y`。
 - Yahoo 是唯一的價格來源，沒有第二來源可交叉比對；它的收盤價已做分割調整，所以欄位叫 `close_split_adj`。
 - XBRL 從 2009 年開始，更早的財報不在 `sec_fact`。

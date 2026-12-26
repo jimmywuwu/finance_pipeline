@@ -1,9 +1,9 @@
 """ODS-07 (batch 1 subset): FRED series as published today, from the official API (JSON).
 Revisions are visible across snapshots. ALFRED vintages (point-in-time macro for Dalio backtests) come in batch 3.
 
-The API stamps every response with today's real-time period, so raw/ gets one new object per series per day even
-when no observation changed; `realtime_start` / `realtime_end` keep that as-of date in ODS. The payload does not
-name its series: that link exists only in the request, i.e. in the raw object's meta (`target`, `url`).
+The API stamps every observation with today's real-time period, so raw/ gets one new object per series per day even
+when nothing changed. ODS leaves the stamp out: it says when we asked, which `_first_seen_at` already does. The payload
+does not name its series: that link exists only in the request, i.e. in the raw object's meta (`target`, `url`).
 """
 import json
 from datetime import date
@@ -20,8 +20,7 @@ class Fred(Source):
     name = "fred"
     parser_version = "2"  # 1 was the fredgraph.csv download
     needs = {"fred_api_key": "FRED_API_KEY is not set (free key: https://fred.stlouisfed.org/docs/api/api_key.html)"}
-    tables = {"fred_observation": {"series_id": "VARCHAR", "obs_date": "DATE", "value": "DOUBLE", "raw_value": "VARCHAR",
-                                   "realtime_start": "DATE", "realtime_end": "DATE"}}
+    tables = {"fred_observation": {"series_id": "VARCHAR", "obs_date": "DATE", "value": "DOUBLE", "raw_value": "VARCHAR"}}
 
     def targets(self, ctx):
         secret = {"api_key": ctx.cfg.fred_api_key}
@@ -40,11 +39,10 @@ class Fred(Source):
         require(d.get("offset") == 0 and d.get("count") == len(obs), f"incomplete page: {len(obs)} of {d.get('count')} observations")
         rows = []
         for o in obs:
-            require({"date", "value", "realtime_start", "realtime_end"} <= o.keys(), f"observation missing keys: {sorted(o)}")
+            require({"date", "value"} <= o.keys(), f"observation missing keys: {sorted(o)}")
             d_, v = o["date"], o["value"]
             date.fromisoformat(d_)  # raises on a malformed date
-            rows.append({"series_id": target_key, "obs_date": d_, "value": None if v in ("", ".") else float(v), "raw_value": v,
-                         "realtime_start": o["realtime_start"], "realtime_end": o["realtime_end"]})
+            rows.append({"series_id": target_key, "obs_date": d_, "value": None if v in ("", ".") else float(v), "raw_value": v})
         dates = [r["obs_date"] for r in rows]
         require(all(a < b for a, b in zip(dates, dates[1:])), "observation dates are not strictly increasing")
         return {"fred_observation": rows}
