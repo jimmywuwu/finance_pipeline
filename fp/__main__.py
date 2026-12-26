@@ -3,11 +3,12 @@
   fp ingest [SOURCE ...] [--only KEY,...]   fetch + parse (default: all sources, in dependency order)
   fp reparse [SOURCE ...]                   rebuild ODS from raw/ for the current parser versions
   fp accept SOURCE SHA --by NAME --reason   release a reviewed snapshot from quarantine
+  fp raw SOURCE SHA                         print a stored payload exactly as it was received
   fp status [-n N]                          recent runs, quarantine
   fp catalog [--db FILE]                    write a DuckDB file with views over the lake
   fp sql "SELECT ..."                       query the lake through the catalog
 
-Configuration comes from the environment: FP_STORE, S3_ENDPOINT, SEC_USER_AGENT, AWS_* (see README).
+Configuration comes from the environment: FP_STORE, S3_ENDPOINT, SEC_USER_AGENT, FRED_API_KEY, AWS_* (see README).
 """
 from __future__ import annotations
 
@@ -36,6 +37,7 @@ def main(argv=None):
     p = sub.add_parser("ingest"); p.add_argument("sources", nargs="*"); p.add_argument("--only", default="")
     p = sub.add_parser("reparse"); p.add_argument("sources", nargs="*")
     p = sub.add_parser("accept"); p.add_argument("source"); p.add_argument("sha"); p.add_argument("--by", required=True); p.add_argument("--reason", required=True)
+    p = sub.add_parser("raw"); p.add_argument("source"); p.add_argument("sha")
     p = sub.add_parser("status"); p.add_argument("-n", type=int, default=5)
     p = sub.add_parser("catalog"); p.add_argument("--db", default="warehouse.duckdb")
     p = sub.add_parser("sql"); p.add_argument("query")
@@ -60,7 +62,12 @@ def main(argv=None):
         if any(e.startswith(("contract:", "parser crashed")) for e in q["errors"]):
             sys.exit("contract / parser failures cannot be released: fix the parser and reparse")
         store.put(f"quarantine/{a.source}/{a.sha}.accepted.json", json.dumps({"by": a.by, "reason": a.reason, "at": utcnow(), "errors": q["errors"]}).encode())
-        print(f"released; the next ingest or reparse of {a.source} will load {a.sha[:12]}")
+        print(f"released; run `fp reparse {a.source}` to load {a.sha[:12]} (the next ingest does it too if the source still serves it)")
+        return 0
+
+    if a.cmd == "raw":
+        from .raw import RawStore
+        sys.stdout.buffer.write(RawStore(store).get(a.source, a.sha))
         return 0
 
     if a.cmd == "status":

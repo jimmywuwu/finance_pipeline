@@ -1,3 +1,4 @@
 # same pins as dataplatform/deploy/python-runtime (the job image)
 duckdb==1.5.6
 boto3==1.45.8
+zstandard==0.26.0

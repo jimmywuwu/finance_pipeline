@@ -1,6 +1,8 @@
 from ..universe import FOCUS, ISSUER_TICKERS
 from .base import ContractError
 
+SEC_NEEDS = {"sec_user_agent": "SEC_USER_AGENT is not set (SEC requires a contact in the User-Agent)"}
+
 
 def universe_ciks(ctx) -> list[int]:
     """CIKs to ingest: Marvell's two registrants plus the current registrant of every other universe ticker,

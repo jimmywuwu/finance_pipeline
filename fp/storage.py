@@ -11,6 +11,7 @@ class Store:
     def put(self, key: str, data: bytes, *, overwrite: bool = False) -> bool: ...
     def get(self, key: str) -> bytes: ...
     def list(self, prefix: str) -> list[str]: ...
+    def delete(self, key: str) -> None: ...  # a missing key is not an error
     def uri(self, key: str) -> str: ...
 
 
@@ -41,6 +42,9 @@ class LocalStore(Store):
 
     def get(self, key):
         return self._p(key).read_bytes()
+
+    def delete(self, key):
+        self._p(key).unlink(missing_ok=True)
 
     def list(self, prefix):
         base = self._p(prefix) if prefix else self.root
@@ -86,6 +90,9 @@ class S3Store(Store):
 
     def get(self, key):
         return self.s3.get_object(Bucket=self.bucket, Key=self._k(key))["Body"].read()
+
+    def delete(self, key):
+        self.s3.delete_object(Bucket=self.bucket, Key=self._k(key))
 
     def list(self, prefix):
         out, strip = [], (len(self.prefix) + 1 if self.prefix else 0)

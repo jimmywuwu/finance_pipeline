@@ -3,12 +3,13 @@ import json
 
 from ..universe import ISSUER_TICKERS
 from .base import CheckResult, Source, Target, require
+from .sec_common import SEC_NEEDS
 
 
 class SecTickers(Source):
     name = "sec_tickers"
     parser_version = "1"
-    needs_sec_agent = True
+    needs = SEC_NEEDS
     tables = {"sec_ticker": {"cik": "BIGINT", "ticker": "VARCHAR", "title": "VARCHAR"}}
 
     def targets(self, ctx):

@@ -1,5 +1,5 @@
-"""DuckDB catalog over the lake: ods.* (every accepted snapshot), ods.*_latest (newest snapshot per target)
-and meta.* (fetch/parse manifests, runs, quarantine). Views only: the lake stays the source of truth."""
+"""DuckDB catalog over the lake: ods.<table>_latest (each target's newest snapshot),
+ods.<table>_asof(ts) (the snapshots as we knew them at ts), ods.<table> (the stored changes, _op '+' / '-') and meta.* (fetch/parse manifests, runs, quarantine). Views only: the lake stays the source of truth."""
 from __future__ import annotations
 
 import os
@@ -14,11 +14,11 @@ from .storage import S3Store, Store
 def connect(store: Store, db: str = ":memory:") -> duckdb.DuckDBPyConnection:
     con = duckdb.connect(db)
     if isinstance(store, S3Store):
-        con.execute("LOAD httpfs")
+        con.execute("INSTALL httpfs; LOAD httpfs")  # INSTALL does nothing when it is already there
         ep = urlparse(store.endpoint or "https://s3.amazonaws.com")
         con.execute(f"""CREATE OR REPLACE SECRET lake (TYPE s3, KEY_ID '{os.environ.get("AWS_ACCESS_KEY_ID", "")}',
             SECRET '{os.environ.get("AWS_SECRET_ACCESS_KEY", "")}', ENDPOINT '{ep.netloc}', URL_STYLE 'path',
-            USE_SSL {str(ep.scheme == "https").lower()}, REGION 'us-east-1')""")
+            USE_SSL {str(ep.scheme == "https").lower()}, REGION '{os.environ.get("AWS_DEFAULT_REGION", "us-east-1")}')""")
     con.execute("CREATE SCHEMA IF NOT EXISTS ods; CREATE SCHEMA IF NOT EXISTS meta")
     return con
 
@@ -32,9 +32,12 @@ def build(store: Store, db: str = ":memory:") -> tuple[duckdb.DuckDBPyConnection
                 continue
             glob = store.uri(prefix) + "*.parquet" if isinstance(store, S3Store) else os.path.join(store.uri(prefix), "*.parquet")
             con.execute(f"CREATE OR REPLACE VIEW ods.{table} AS SELECT * FROM read_parquet('{glob}', union_by_name=true)")
-            con.execute(f"""CREATE OR REPLACE VIEW ods.{table}_latest AS SELECT * FROM ods.{table}
-                WHERE (_target, _first_seen_at) IN (SELECT _target, max(_first_seen_at) FROM ods.{table} GROUP BY _target)""")
-            made += [f"ods.{table}", f"ods.{table}_latest"]
+            # a row belongs to a snapshot when the last thing that happened to it was '+'
+            pick = """SELECT * EXCLUDE (_seq, _op, _row_id, rn) FROM (SELECT *, row_number() OVER (PARTITION BY _target, _row_id ORDER BY _seq DESC) AS rn
+                FROM ods.{t} {where}) WHERE rn = 1 AND _op = '+'"""
+            con.execute(f"CREATE OR REPLACE VIEW ods.{table}_latest AS " + pick.format(t=table, where=""))
+            con.execute(f"CREATE OR REPLACE MACRO ods.{table}_asof(ts) AS TABLE " + pick.format(t=table, where="WHERE _first_seen_at <= ts::TIMESTAMP"))
+            made += [f"ods.{table}", f"ods.{table}_latest", f"ods.{table}_asof(ts)"]
     for name, prefix, pattern, reader in [
         ("fetch_log", "manifest/fetch/", "**/*.jsonl", "read_json_auto"),
         ("parse_log", "manifest/parse/", "**/*.jsonl", "read_json_auto"),

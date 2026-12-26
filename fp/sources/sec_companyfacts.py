@@ -2,7 +2,7 @@
 import json
 
 from .base import CheckResult, Source, Target, require
-from .sec_common import universe_ciks
+from .sec_common import SEC_NEEDS, universe_ciks
 
 FACT_KEYS = {"end", "val", "accn", "fy", "fp", "form", "filed"}
 
@@ -10,7 +10,7 @@ FACT_KEYS = {"end", "val", "accn", "fy", "fp", "form", "filed"}
 class SecCompanyFacts(Source):
     name = "sec_companyfacts"
     parser_version = "1"
-    needs_sec_agent = True
+    needs = SEC_NEEDS
     tables = {
         "sec_fact": {
             "cik": "BIGINT", "entity_name": "VARCHAR", "taxonomy": "VARCHAR", "concept": "VARCHAR", "label": "VARCHAR",
