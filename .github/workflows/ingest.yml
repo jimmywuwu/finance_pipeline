@@ -9,6 +9,9 @@ on:
       sources:
         description: "Sources, separated by spaces (empty = all)"
         default: ""
+      sql:
+        description: "Read only: queries to run instead of an ingest, separated by ';' (results are in the run summary)"
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -17,6 +20,7 @@ concurrency:
 jobs:
   ingest:
     runs-on: ubuntu-latest
+    environment: env  # the GitHub environment that holds the six secrets
     timeout-minutes: 60
     env:
       FP_STORE: ${{ secrets.FP_STORE }}
@@ -30,6 +34,7 @@ jobs:
       FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
       SOURCES: ${{ inputs.sources }}
+      SQL: ${{ inputs.sql }}
     steps:
       - name: Check settings
         run: |
@@ -37,18 +42,26 @@ jobs:
           for v in FP_STORE S3_ENDPOINT AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY FRED_API_KEY SEC_USER_AGENT; do
             [ -n "${!v}" ] || missing="$missing $v"
           done
-          [ -z "$missing" ] || { echo "::error::missing repository secrets:$missing"; exit 1; }
+          [ -z "$missing" ] || { echo "::error::missing secrets in the environment \"env\":$missing"; exit 1; }
           # anything else would be written to the runner's disk and lost
           case "$FP_STORE" in s3://*) ;; *) echo "::error::FP_STORE must start with s3://"; exit 1 ;; esac
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - run: pip install -q -r requirements.txt && make artifact
+      - name: Query
+        if: inputs.sql != ''
+        run: |
+          while IFS= read -r -d ';' q || [ -n "${q//[[:space:]]/}" ]; do
+            { echo '```'; python dist/fp.pyz sql "$q" 2>&1 || touch failed; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          done <<< "$SQL"
+          [ ! -e failed ]
       - name: Ingest
+        if: inputs.sql == ''
         run: |
           read -ra sources <<< "$SOURCES"
           python dist/fp.pyz ingest "${sources[@]}"
       - name: Status
-        if: always() && !cancelled()
+        if: always() && !cancelled() && inputs.sql == ''
         run: |
           { echo '```'; python dist/fp.pyz status; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"

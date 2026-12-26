@@ -139,3 +139,27 @@ def test_noise_in_adj_close_is_not_a_change(lake):  # noqa: F811
         counts.append(con.sql(f"SELECT count(*) FILTER (_op = '+'), count(*) FILTER (_op = '-') FROM ods.price_bar WHERE _run_id = 'r{i}'").fetchone())
         assert con.sql("SELECT count(*), count(DISTINCT trade_date) FROM ods.price_bar_latest").fetchone() == (n, n)
     assert counts == [(30, 0), (1, 0), (31, 31)]
+
+
+def test_noise_never_flips_a_row_whatever_the_value(lake):  # noqa: F811
+    """Rounding would: some values always sit next to a rounding boundary."""
+    rnd = random.Random(5)
+    true = [round(rnd.uniform(1, 200), 4) for _ in range(2000)]
+
+    def pay(scale=1.0):
+        d = json.loads(yahoo_payload("MRVL", [10.0] * len(true)))
+        d["chart"]["result"][0]["indicators"]["adjclose"][0]["adjclose"] = [v * scale * (1 + rnd.uniform(-2.5e-6, 2.5e-6)) for v in true]
+        return json.dumps(d).encode()
+
+    for i in range(5):
+        ingest(lake, {"MRVL": pay()}, OneSymbol(), f"r{i}")
+    assert len(files(lake, "ods/price_bar/")) == 1
+    ingest(lake, {"MRVL": pay(0.999)}, OneSymbol(), "r5")  # a dividend: every row moves, once
+    ingest(lake, {"MRVL": pay(0.999)}, OneSymbol(), "r6")
+    con, _ = build(lake)
+    q = "SELECT _run_id, count(*) FILTER (_op='+'), count(*) FILTER (_op='-') FROM ods.price_bar GROUP BY 1 ORDER BY 1"
+    assert con.sql(q).fetchall() == [("r0", 2000, 0), ("r5", 2000, 2000)]
+    assert con.sql("SELECT count(*), count(DISTINCT trade_date) FROM ods.price_bar_latest").fetchone() == (2000, 2000)
+    before = con.sql("SELECT * EXCLUDE (_run_id) FROM ods.price_bar ORDER BY ALL").fetchall()
+    Engine(Context(Config("", None, None, "k"), lake, "z"), replay=True).reparse(OneSymbol())
+    assert build(lake)[0].sql("SELECT * EXCLUDE (_run_id) FROM ods.price_bar ORDER BY ALL").fetchall() == before

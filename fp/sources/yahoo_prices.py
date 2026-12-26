@@ -17,8 +17,8 @@ KEEP = 260  # closes kept in state for the next comparison (~1 trading year)
 
 class YahooPrices(Source):
     name = "yahoo_prices"
-    parser_version = "1"
-    noisy = {"adj_close": 6}
+    parser_version = "2"
+    noisy = {"adj_close": 1e-5}  # the same history comes back up to 2.4e-6 off from one request to the next
     tables = {
         "price_bar": {
             "symbol": "VARCHAR", "trade_date": "DATE", "ts_utc": "TIMESTAMP", "open": "DOUBLE", "high": "DOUBLE", "low": "DOUBLE",

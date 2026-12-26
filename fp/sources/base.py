@@ -34,8 +34,8 @@ class Source:
     parser_version: str
     # table -> ordered {column: duckdb type}; lineage columns are added by the engine
     tables: dict[str, dict[str, str]]
-    # float columns the provider recomputes with noise in the last digits -> significant digits that count as a change
-    noisy: dict[str, int] = {}
+    # float columns the provider recomputes with noise in the last digits -> relative difference that is not a change
+    noisy: dict[str, float] = {}
     needs: dict[str, str] = {}  # Config field that must be set to fetch -> message when it is not
 
     def targets(self, ctx) -> list[Target]:

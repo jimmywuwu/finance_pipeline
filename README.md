@@ -62,7 +62,7 @@ export FRED_API_KEY=...                    # FRED 官方 API，免費申請；�
 設定一次即可：
 
 1. 在 Cloudflare R2 建一個私有 bucket，例如 `finance-lake`，並建立只能存取它的 API token（Object Read & Write）。
-2. 在 GitHub repo 的 Settings → Secrets and variables → Actions 新增：
+2. 在 GitHub repo 的 Settings → Environments 建立名為 `env` 的 environment（不要勾 Required reviewers），新增 6 個 Environment secrets：
 
 | Secret | 值 |
 |---|---|

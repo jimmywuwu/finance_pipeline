@@ -3,6 +3,26 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+
+SETTINGS = ("FP_STORE", "S3_ENDPOINT", "SEC_USER_AGENT", "FRED_API_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_DEFAULT_REGION")
+
+
+def clean_environment() -> None:
+    """Pasted secrets often end in a newline, which breaks URLs and signatures. boto3 and DuckDB read the AWS_* ones
+    themselves, so they are cleaned in place."""
+    for k in SETTINGS:
+        if k in os.environ:
+            os.environ[k] = os.environ[k].strip()
+
+
+def endpoint_of(value: str | None) -> str | None:
+    """scheme://host of an S3 endpoint. Cloudflare also shows it with the bucket appended, which would end up in every key."""
+    if not value:
+        return None
+    u = urlsplit(value if "://" in value else f"https://{value}")
+    return f"{u.scheme}://{u.netloc}"
 
 
 @dataclass(frozen=True)
@@ -14,11 +34,12 @@ class Config:
 
     @staticmethod
     def from_env() -> "Config":
+        clean_environment()
         return Config(
             store=os.environ.get("FP_STORE", "./lake"),
-            s3_endpoint=os.environ.get("S3_ENDPOINT") or None,
+            s3_endpoint=endpoint_of(os.environ.get("S3_ENDPOINT")),
             sec_user_agent=os.environ.get("SEC_USER_AGENT") or None,
-            fred_api_key=os.environ.get("FRED_API_KEY", "").strip() or None,
+            fred_api_key=os.environ.get("FRED_API_KEY") or None,
         )
 
 
