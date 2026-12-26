@@ -17,6 +17,7 @@ concurrency:
 jobs:
   ingest:
     runs-on: ubuntu-latest
+    environment: env  # the GitHub environment that holds the six secrets
     timeout-minutes: 60
     env:
       FP_STORE: ${{ secrets.FP_STORE }}
