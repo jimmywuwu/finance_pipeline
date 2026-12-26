@@ -53,8 +53,9 @@ jobs:
         if: inputs.sql != ''
         run: |
           while IFS= read -r -d ';' q || [ -n "${q//[[:space:]]/}" ]; do
-            { echo '```'; python dist/fp.pyz sql "$q"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+            { echo '```'; python dist/fp.pyz sql "$q" 2>&1 || touch failed; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
           done <<< "$SQL"
+          [ ! -e failed ]
       - name: Ingest
         if: inputs.sql == ''
         run: |
