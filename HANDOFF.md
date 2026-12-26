@@ -33,7 +33,15 @@
   - 用 curl 抓 14 個序列的 CSV，轉成 API 的格式後都能通過 parser，序列代號都有效。
 - **SEC 的三個來源還沒對真實資料跑過**，因為需要使用者設定 `SEC_USER_AGENT`。
   - 先前用 curl 確認過：Marvell 新 CIK 是 1835632、舊 CIK 是 1058057。舊 CIK 有一個額外的申報頁 `CIK0001058057-submissions-001.json`（2000 到 2008 年），`expand()` 會自動跟進抓取。
-- **還沒在 dataplatform 上實際跑過**：runtime image 已經 load 進 kind，但 pyz 還沒上傳到 S3，也還沒建任務。
+- **已在 dataplatform 的 `feat/python-batch-engine`（138e4ca）上端到端跑過**（2026-12-26，雲端 session 裡的 kind，k8s 1.33.4，全部透過平台 API 操作）：
+  - 通過：上傳 `fp.pyz`、init container 下載、`reparse fred`（raw 由真實 CSV 組成，14 個序列、83,733 列，從 S3 讀回和 CSV 完全一致）、重跑不重做、缺 key 時 FAILED 且 log 有原因、停止任務會刪除 Job 且 run 紀錄為 `failed`、逾時、找不到程式檔時拒絕送出。
+  - **沒驗證**：pod 連外網（該 session 的 pod 沒有對外網路）；httpfs（擴充下載主機被擋，測試用 image 不含它），所以 `fp sql`／`fp catalog` 讀 S3 還沒測；使用者本機的 kind。
+  - 平台待改進：
+    1. 任務逾時後 pod 被刪，應用程式 log 就看不到了。
+    2. 逾時的收尾期間，狀態會從 RUNNING 退回 SUBMITTED 約 30 秒。
+    3. 程式失敗時訊息只有 `BackoffLimitExceeded`，沒有 exit code。
+    4. `deploy/infra/storage.yaml` 沒有建立 `finance-lake` bucket。
+    5. job conf 是明文，`FRED_API_KEY` 和 `SEC_USER_AGENT` 會出現在平台 API 和 Job spec 裡。
 
 ## 已知問題，依優先順序
 
