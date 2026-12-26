@@ -85,7 +85,7 @@ def test_lineage_columns(lake):
     ingest(lake, {"MRVL": yahoo_payload("MRVL", [10.0] * 25)}, OneSymbol(), "r1")
     con, _ = build(lake)
     row = con.sql("SELECT count(*), count(DISTINCT _raw_sha256), any_value(_parser_version), any_value(_run_id) FROM ods.price_bar").fetchone()
-    assert row == (25, 1, "1", "r1")
+    assert row == (25, 1, OneSymbol.parser_version, "r1")
     sha = con.sql("SELECT any_value(_raw_sha256) FROM ods.price_bar").fetchone()[0]
     assert lake.exists(f"raw/yahoo_prices/{sha[:2]}/{sha}.json.gz")
 

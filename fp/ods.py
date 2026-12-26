@@ -49,12 +49,34 @@ def new_run_id() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
 
 
-def identify(rows: list[dict], noisy: dict[str, int]) -> dict[str, dict]:
+def _hash(row: dict) -> str:
+    return hashlib.blake2b(json.dumps(row, default=str, sort_keys=True).encode(), digest_size=8).hexdigest()
+
+
+def settle(rows: list[dict], noisy: dict[str, float], ref: dict[str, list]) -> tuple[list[dict], dict[str, list]]:
+    """Replaces noisy values by the stored ones (`ref`) when they agree within the tolerance.
+
+    Returns the rows and their ref. Comparing with the stored value, not with the last one seen, means noise can neither
+    flip a row back and forth nor drift away unnoticed. settle() of a snapshot with its own ref gives the stored rows.
+    """
+    out, new_ref = [], {}
+    for r in rows:
+        k = _hash({c: v for c, v in r.items() if c not in noisy})
+        old, now = ref.get(k), [r.get(c) for c in noisy]
+        if old and all(a == b or (a is not None and b is not None and abs(a - b) <= tol * abs(a))
+                       for a, b, tol in zip(old, now, noisy.values())):
+            r = {**r, **dict(zip(noisy, old))}
+            now = old
+        new_ref.setdefault(k, now)
+        out.append(r)
+    return out, new_ref
+
+
+def identify(rows: list[dict]) -> dict[str, dict]:
     """Row id -> row. The id is a hash of the whole row (repeats are numbered), so any changed value is a new id."""
     out, repeats = {}, {}
     for r in rows:
-        key = {**r, **{c: f"{r[c]:.{d}g}" for c, d in noisy.items() if r.get(c) is not None}} if noisy else r
-        h = hashlib.blake2b(json.dumps(key, default=str, sort_keys=True).encode(), digest_size=8).hexdigest()
+        h = _hash(r)
         n = repeats[h] = repeats.get(h, 0) + 1
         out[h if n == 1 else f"{h}-{n}"] = r
     return out
@@ -200,9 +222,12 @@ class Engine:
         seq = last["seq"] + 1 if old is not None else 1
         lineage = {"_raw_sha256": sha, "_target": target, "_parser_version": src.parser_version,
                    "_first_seen_at": first_seen.replace("T", " ").rstrip("Z"), "_run_id": self.ctx.run_id, "_seq": seq}
-        counts, ids = {}, {}
+        counts, ids, refs = {}, {}, {}
+        old_refs = last.get("ref") or {} if old is not None else {}
         for table, rows in tables.items():
-            new = identify(rows, src.noisy)
+            if src.noisy:
+                rows, refs[table] = settle(rows, src.noisy, old_refs.get(table, {}))
+            new = identify(rows)
             before = (old or {}).get(table, set())
             added, removed = [i for i in new if i not in before], sorted(before - new.keys())
             buf = self.rows.setdefault(table, [])
@@ -212,10 +237,10 @@ class Engine:
             if self.replay:
                 ids[table] = set(new)
         if self.replay:
-            self.chain[target] = {"sha256": sha, "seq": seq, "summary": chk.state, "ids": ids}
+            self.chain[target] = {"sha256": sha, "seq": seq, "summary": chk.state, "ids": ids, "ref": refs}
         self.puts[f"state/{src.name}/{target}.json"] = {
             "sha256": sha, "first_seen_at": first_seen, "run_id": self.ctx.run_id, "parser_version": src.parser_version,
-            "seq": seq, "summary": chk.state}
+            "seq": seq, "summary": chk.state, **({"ref": refs} if refs else {})}
         rec.update(outcome="ok", rows=counts)
         self.puts[self.done_key(src, sha)] = rec
         self.parse_log.add(rec)
@@ -236,7 +261,9 @@ class Engine:
         if "seq" not in last or last["parser_version"] != src.parser_version:
             return None
         tables = src.parse(self.raw.get(src.name, last["sha256"]), target)
-        return {t: set(identify(rows, src.noisy)) for t, rows in tables.items()}
+        if src.noisy:
+            tables = {t: settle(rows, src.noisy, last["ref"].get(t, {}))[0] for t, rows in tables.items()}
+        return {t: set(identify(rows)) for t, rows in tables.items()}
 
     # ---------- commit ----------
     def commit(self, src: Source):
