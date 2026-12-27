@@ -17,7 +17,7 @@ from datetime import datetime
 from ..catalog import build as catalog
 from ..ods import code_version, new_run_id, utcnow, write_parquet
 from ..storage import Store
-from ..universe import CUSTOMERS, FOCUS, ISSUER_TICKERS, PREDECESSORS
+from ..universe import FOCUS, ISSUER_TICKERS, PREDECESSORS, ROLES
 from . import model as m
 from .metrics import METRICS
 
@@ -87,8 +87,7 @@ class Builder:
                 self.note("company_missing", "error", t, detail="no SEC registrant in ODS")
                 continue
             c = names[cik]
-            role = "focus" if t == FOCUS["ticker"] else "customer" if t in CUSTOMERS else "peer"
-            self.t["dim_company"].append({"company_id": t, "name": c["name"], "role": role, "cik": cik, "sic": c["sic"], "industry": c["sic_description"]})
+            self.t["dim_company"].append({"company_id": t, "name": c["name"], "role": ROLES[t], "cik": cik, "sic": c["sic"], "industry": c["sic_description"]})
             for k in [*PREDECESSORS.get(t, {}), cik]:
                 if k not in names:
                     self.note("predecessor_missing", "warn", t, detail=f"CIK {k} is not in ODS: history before the change is cut")

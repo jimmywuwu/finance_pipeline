@@ -10,12 +10,24 @@ PREDECESSORS = {
     "GOOGL": {1288776: "Google Inc"},  # until the 2015 Alphabet holding company
 }
 
-# Peers: Greenblatt ranking, Marks valuation percentiles, O'Neil relative strength, Lynch inventory comparison.
-PEERS = ["AVGO", "NVDA", "AMD", "QCOM", "INTC", "TXN", "ADI", "MCHP", "NXPI", "MU"]
+# Who fights Marvell for the same sockets: custom silicon and switching (AVGO), networking (NVDA), active electrical cables
+# and DSPs (CRDO), connectivity for AI servers (ALAB), optical and data-centre analog (MTSI).
+COMPETITORS = ["AVGO", "NVDA", "CRDO", "ALAB", "MTSI"]
+# Optical modules and lasers: buy Marvell's DSPs, or sell next to them.
+OPTICAL = ["COHR", "LITE"]
+# Switch and router makers: customers for switching silicon, and a reading of network demand.
+NETWORK = ["ANET", "CSCO"]
+# The rest of the industry: cycle, valuation range, inventories. Little direct competition.
+PEERS = ["AMD", "QCOM", "INTC", "TXN", "ADI", "MCHP", "NXPI", "MU"]
 # Hyperscalers: their capex is the leading indicator for Marvell's data-centre / custom-silicon story (Lynch, Fisher).
 CUSTOMERS = ["AMZN", "MSFT", "GOOGL", "META"]
 
-ISSUER_TICKERS = [FOCUS["ticker"], *PEERS, *CUSTOMERS]
+ROLES = {FOCUS["ticker"]: "focus", **{t: r for r, ts in {"competitor": COMPETITORS, "optical": OPTICAL, "network": NETWORK, "peer": PEERS,
+                                                         "customer": CUSTOMERS}.items() for t in ts}}
+ISSUER_TICKERS = list(ROLES)
+
+# Companies whose filings are read one by one for revenue by segment, product and region (the companyfacts API has totals only)
+SEGMENT_TICKERS = ["MRVL", "AVGO", "NVDA"]
 
 # Market context: O'Neil "M", Dalio cross-asset, Simons clean bars.
 BENCHMARKS = ["^GSPC", "SPY", "QQQ", "^SOX", "SOXX", "SMH"]
