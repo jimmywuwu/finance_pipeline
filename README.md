@@ -2,7 +2,7 @@
 
 以 Marvell（MRVL）為核心的投資數倉，目標是讓 Greenblatt、Graham、O'Neil、Lynch、Buffett、Marks、Dalio、Fisher、Simons 九種投資框架共用同一套事實底座。運算用 DuckDB，排程與執行用 [dataplatform](https://github.com/jimmywuwu/dataplatform) 的 `python-batch` 任務。
 
-目前進度：**第 1 批 ODS**（SEC 代號對照、申報索引、XBRL 財報、Yahoo 價量、FRED 最小集合）與 **DWD**（統一科目的財報、修訂紀錄、價格、總經、申報）。DWS 還沒做。
+目前進度：**第 1 批 ODS**（SEC 代號對照、申報索引、XBRL 財報、Yahoo 價量、FRED 最小集合）、**DWD**（統一科目的財報、修訂紀錄、價格、總經、申報）、**DWS**（共用指標）與 **ADS**（Graham、Lynch、Marks、O'Neil 的規則與公司報告）。
 
 ## ODS：原始資料與變動
 
@@ -27,7 +27,7 @@ runs/       每次執行的摘要（程式版本、平台 instance id、各來�
 
 ## DWD：清理過的資料
 
-`fp dwd` 每次都從 ODS 全部重算，檢查通過才換上新版；沒通過時舊版繼續使用，原因寫在 `dwd/_failed.json`。排程在每天抓完資料後自動執行。
+`fp dwd` 每次都從 ODS 全部重算，檢查通過才換上新版；沒通過時舊版繼續使用，原因寫在 `dwd/_failed.json`。排程在每天抓完資料後自動執行（接著是 `fp dws`）。
 
 | 表 | 一列代表 |
 |---|---|
@@ -61,6 +61,37 @@ SELECT * FROM dwd.fct_revision WHERE company_id = 'MRVL';             -- 哪些�
 
 科目對照在 `fp/dwd/metrics.py`，規則在 `fp/dwd/model.py`。
 
+## DWS 與 ADS：指標與流派
+
+```
+DWD 事實 ──→ DWS 共用指標（每個指標只有一種算法）──→ ADS 各流派的規則
+```
+
+看一家公司最快的方法：
+
+```bash
+.venv/bin/python -m fp report NVDA                      # 現況、近八季、估值位置、同業、四個流派、最近的修訂
+.venv/bin/python -m fp report MRVL --date 2025-06-30    # 站在那一天看
+```
+
+也可以在 GitHub Actions 手動執行 Ingest，在 `report` 填代號，結果在 run summary（公開 repo 的執行紀錄是公開的）。
+
+| 表 | 一列代表 |
+|---|---|
+| `dws.dws_fundamental` | 一家公司每次有新資訊公開後的樣子：近四季、成長、利潤率、資產負債 |
+| `dws.dws_valuation_daily` | 一家公司一個交易日的估值，與它在自己近十年的位置 |
+| `dws.dws_technical_daily` | 一檔股票一個交易日的均線、距高點、量能、相對強弱 |
+| `dws.dws_market_daily` | 一個交易日的大盤、利差、VIX、整體估值 |
+| `ads.framework_check`、`framework_summary` | 一家公司一天在每條規則上的結果；各流派通過幾條 |
+
+- 當天只用收盤前已公開的財報；百分位只和過去十年比，至少要三年。
+- 成長率的基期是零或負數時留空。規則沒有數值時是 `no_data`，不算未通過。
+- `core` 是營業利益扣 21% 稅，不含業外損益；`eps_ttm` 是 GAAP。第四季 EPS 為全年減前三季的估計值。
+- 規則與門檻在 `fp/ads/rules.py`，改了立即生效，不必重算。`source` 標明門檻來自原著、依原著調整，或我們自訂。
+- 流派之間的前提互相矛盾，所以沒有總分。
+
+加一家公司：在 `fp/universe.py` 加代號，再執行一次 ingest、`fp dwd`、`fp dws`。換過 SEC 註冊號的要另外填 `PREDECESSORS`；漏填時 `dwd.quality` 會有 `history_starts_late`。
+
 ## 使用
 
 ```bash
@@ -73,6 +104,7 @@ export FRED_API_KEY=...                    # FRED 官方 API，免費申請；�
 .venv/bin/python -m fp status
 .venv/bin/python -m fp sql "SELECT _target, count(*) FROM ods.price_bar_latest GROUP BY 1"
 .venv/bin/python -m fp dwd                 # 從 ODS 重算 DWD；--dry-run 只檢查不發布
+.venv/bin/python -m fp dws                 # 從 DWD 重算 DWS
 .venv/bin/python -m fp catalog --db warehouse.duckdb   # 產生 views 檔，可用 duckdb CLI 開
 .venv/bin/python -m fp reparse fred        # 只靠 raw/ 重建 ODS：升 parser_version、放行隔離的快照，或從舊格式升級時使用
 .venv/bin/python -m fp accept yahoo_prices <sha> --by jimmy --reason "..."   # 放行連續性檢查失敗的快照
@@ -87,6 +119,7 @@ export FRED_API_KEY=...                    # FRED 官方 API，免費申請；�
 | `sec_tickers` | `sec_ticker` | 超過 5000 筆、universe 代號都能解析成 CIK、表不能縮水超過 10% |
 | `sec_submissions` | `sec_company`、`sec_filing` | 陣列長度一致、CIK 相符、申報數不能減少、accession 不重複 |
 | `sec_companyfacts` | `sec_fact` | CIK 相符、fact 必要欄位齊全、筆數下降超過 5% 就隔離、最新申報日不能倒退 |
+| `sec_segments` | `sec_segment_fact` | 逐份 10-K、10-Q 的 XBRL 檔：部門、產品、地區、主要客戶。申報人必須相符；每份只抓一次。範圍是 `SEGMENT_TICKERS` |
 | `yahoo_prices` | `price_bar`、`corporate_action` | 代號相符、OHLC 合理、歷史不能縮短、和上一份快照重疊期間的收盤價差距要在 1% 內（新的分割會自動換算） |
 | `fred` | `fred_observation` | 必須是官方 API 的 JSON、未經轉換（units=lin）、觀測值沒有分頁缺漏、日期遞增、最新日期不能倒退；修訂值會記警告 |
 
@@ -123,6 +156,7 @@ export FRED_API_KEY=...                    # FRED 官方 API，免費申請；�
 - Yahoo 在配息後會重算整段歷史的 `adj_close`，那一天該檔股票的列會全部更新一次。
 - `BAMLH0A0HYM2` 在 FRED 上只有近三年，長期信用利差用 `BAA10Y`。
 - Yahoo 是唯一的價格來源，沒有第二來源可交叉比對；它的收盤價已做分割調整，所以欄位叫 `close_split_adj`。
+- 相對強度只在名單內的公司之間排名，不是全市場；機構持股、分析師預估沒有資料。
 - XBRL 從 2009 年開始，更早的財報不在 `sec_fact`。
 - 公司用自訂科目申報的數字不在 SEC 的 companyfacts 裡，例如 NVDA 部分年度的全年資本支出、GOOGL 多數年度的加權股數（分股別申報）。缺的年份列在 `dwd.quality` 的 `missing_years`。
 - NXPI 在 2019 年以前申報 20-F，沒有 10-Q，早年只有部分單季數字，財季起訖日有些是推定的（`inferred`）。

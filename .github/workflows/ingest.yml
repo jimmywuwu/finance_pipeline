@@ -61,9 +61,7 @@ jobs:
       - name: Query
         if: inputs.sql != ''
         run: |
-          while IFS= read -r -d ';' q || [ -n "${q//[[:space:]]/}" ]; do
-            { echo '```'; python dist/fp.pyz sql "$q" 2>&1 || touch failed; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
-          done <<< "$SQL"
+          { echo '```'; python dist/fp.pyz sql "$SQL" 2>&1 || touch failed; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
           [ ! -e failed ]
       - name: Report
         if: inputs.report != ''

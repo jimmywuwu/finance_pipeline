@@ -9,7 +9,7 @@
   fp status [-n N]                          recent runs, quarantine
   fp catalog [--db FILE]                    write a DuckDB file with views over the lake
   fp report TICKER [--date D]               one page on a company: trend, valuation, peers, each school's checks
-  fp sql "SELECT ..."                       query the lake through the catalog
+  fp sql "SELECT ...; ..."                     query the lake through the catalog
 
 Configuration comes from the environment: FP_STORE, S3_ENDPOINT, SEC_USER_AGENT, FRED_API_KEY, AWS_* (see README).
 """
@@ -113,8 +113,16 @@ def main(argv=None):
         return 0
     if a.cmd == "sql":
         con, _ = build(store)
-        con.sql(a.query).show(max_rows=60, max_width=220)
-        return 0
+        failed = 0
+        for q in filter(str.strip, a.query.split(";")):  # one connection for all of them: opening the lake is the slow part
+            try:
+                r = con.sql(q)
+                if r is not None:
+                    r.show(max_rows=60, max_width=220)
+            except Exception as e:
+                failed += 1
+                print(f"{type(e).__name__}: {e}")
+        return 1 if failed else 0
 
 
 if __name__ == "__main__":
