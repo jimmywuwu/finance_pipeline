@@ -5,7 +5,7 @@ import duckdb
 import pytest
 
 from fp import publish
-from fp.ads.report import report
+from fp.ads.report import report, segments
 from fp.ads.rules import RULES
 from fp.catalog import dwd_views, dws_views
 from fp.dwd import build as dwd
@@ -107,6 +107,11 @@ def lake(tmp_path):
     for s in ("AAA", "BBB", "^GSPC", "^SOX"):
         t["fct_price_daily"] += [{"symbol": s, "company_id": s if s[0] != "^" else None, "trade_date": d, "close": 50 + i * 0.05, "volume": 1000 + i % 7 * 100} for i, d in enumerate(days)]
     t["fct_macro"] = [{"series_id": s, "obs_date": d, "available_date_est": d, "value": 5.0 + i % 50 / 50} for s in dws.MACRO.values() for i, d in enumerate(days[::20])]
+    for y in (2022, 2023):
+        for k, v, lv, up in (("datacenter", 60.0 * (y - 2021), "top", None), ("other", 40.0, "top", None), ("hyperscale", 30.0, "detail", "datacenter")):
+            t["fct_segment_revenue"].append({"company_id": "MRVL", "axis": "product", "category": k, "label": k.title(), "period_type": "Q", "fiscal_year": y, "fiscal_quarter": 1, "period_end": date(y, 3, 28),
+                                             "calendar_year": y, "calendar_quarter": 1, "version": 1, "is_latest": True, "known_at": datetime(y, 5, 1), "value": v, "level": lv, "parent": up,
+                                             "source": "reported", "quality": "ok"})
     publish.publish(store, "dwd", dwd.TABLES, "r1", t, {"build": "r1", "previous": None, "rows": {k: len(v) for k, v in t.items()}})
     return store
 
@@ -125,3 +130,18 @@ def test_from_dwd_to_report(lake):
     assert "2016-" in report(con, "AAA", "2016-06-01").splitlines()[2]
     with pytest.raises(SystemExit):
         report(con, "ZZZ")
+
+
+def test_segments_growth_comparison_and_point_in_time(lake):
+    con = duckdb.connect()
+    dwd_views(con, lake)
+    get = lambda t: con.sql(f"SELECT category, revenue, yoy FROM {t} WHERE fiscal_year = 2023 ORDER BY 1").fetchall()  # noqa: E731
+    assert get("dws.segment_quarterly") == [("datacenter", 120.0, 1.0), ("hyperscale", 30.0, 0.0), ("other", 40.0, 0.0)]
+    assert get("dws.segment_quarterly_asof('2023-04-30')") == [] and [r[0] for r in get("ads.segment_compare")] == ["datacenter"]
+
+    def q(sql, *args):
+        cur = con.execute(sql, args)
+        names = [d[0] for d in cur.description]
+        return [dict(zip(names, r)) for r in cur.fetchall()]
+    text = "\n".join(segments(q, "MRVL", datetime(2024, 1, 1)))
+    assert "| Datacenter | 0.0 | 0.0 | +100.0% |" in text and "└ Hyperscale" in text and "**MRVL**" in text and segments(q, "BBB", datetime(2024, 1, 1)) == []

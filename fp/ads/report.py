@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from .rules import RULES
+from .segments import THEMES
 
 PERCENT = {(r.school, r.id) for r in RULES if r.percent}
 SCHOOLS = {"graham": "Graham 防禦型投資人", "lynch": "Lynch 合理價成長", "marks": "Marks 週期溫度", "oneil": "O'Neil 價量與成長（不含機構持股）"}
@@ -24,6 +25,44 @@ def usd(x):
 
 def table(head, rows):
     return "\n".join(["| " + " | ".join(head) + " |", "|" + "---|" * len(head), *("| " + " | ".join(map(str, r)) + " |" for r in rows)])
+
+
+def segments(q, company: str, known_at) -> list[str]:
+    """Revenue by category, and the same market at other companies, as far as it was public with the newest report used on this page."""
+    if not q("SELECT 1 FROM information_schema.tables WHERE table_schema = 'dws' AND table_name = 'segment_quarterly'"):
+        return []
+    rows, out = q("SELECT * FROM dws.segment_quarterly_asof(?) WHERE company_id = ? ORDER BY period_end DESC, revenue DESC", known_at, company), []
+    for axis, title in (("product", "產品／市場"), ("segment", "事業部門")):
+        mine = [r for r in rows if r["axis"] == axis]
+        ends = sorted({r["period_end"] for r in mine if r["level"] == "top"})[-5:]
+        if not ends:
+            continue
+        cell = {(r["category"], r["period_end"]): r for r in mine}
+        now = [r for r in mine if r["period_end"] == ends[-1]]
+        order = [x for r in now if r["level"] == "top" for x in (r, *(d for d in now if d["parent"] == r["category"]))] + [r for r in now if r["level"] == "detail" and not r["parent"]]
+        heads = [f"FY{r['fiscal_year']} Q{r['fiscal_quarter']}" for e in ends for r in [next(r for r in mine if r["period_end"] == e)]]
+        out += [f"## 營收：依{title}", table(["類別", *heads, "年增", "佔營收"], [
+            [("" if r["level"] == "top" else "└ ") + r["label"], *(usd(cell[r["category"], e]["revenue"]) if (r["category"], e) in cell else "—" for e in ends), pct(r["yoy"], True), pct(r["share_of_revenue"])]
+            for r in order])]
+        gone = {}
+        for r in mine:
+            if r["level"] == "top" and r["category"] not in {x["category"] for x in now}:
+                gone.setdefault(r["category"], f"{r['label']}（到 FY{r['fiscal_year']} Q{r['fiscal_quarter']}）")
+        if gone:
+            out.append("以前用過、現在沒有的類別，不和現在的硬接：" + "、".join(gone.values()))
+    for theme, title in THEMES.items():
+        cmp = q("SELECT * FROM ads.segment_compare_asof(?) WHERE theme = ? ORDER BY period_end DESC", known_at, theme)
+        if not any(r["company_id"] == company for r in cmp):
+            continue
+        cq = sorted({(r["calendar_year"], r["calendar_quarter"]) for r in cmp})[-5:]
+        cell = {(r["company_id"], r["calendar_year"], r["calendar_quarter"]): r for r in cmp}
+        latest = {}
+        for r in cmp:
+            latest.setdefault(r["company_id"], r)
+        body = [[f"**{c}**" if c == company else c, "" if r["fit"] == "same" else "⚠️ 範圍較大", *(usd(cell[c, *k]["revenue"]) if (c, *k) in cell else "—" for k in cq), pct(r["yoy"], True), pct(r["share_of_revenue"])]
+                for c, r in sorted(latest.items(), key=lambda x: (x[1]["fit"] != "same", -x[1]["revenue"]))]
+        out += [f"## {title}：和其他公司比（對齊日曆季度）", table(["", "", *(f"{y} Q{n}" for y, n in cq), "最近一季年增", "佔營收"], body), *("- " + f"{c}：{r['note']}" for c, r in latest.items())]
+    return out
 
 
 def report(con, company: str, day: str | None = None) -> str:
@@ -61,6 +100,8 @@ def report(con, company: str, day: str | None = None) -> str:
         for r in q("""SELECT * FROM (SELECT *, revenue / lag(revenue, 4) OVER (ORDER BY fiscal_year, fiscal_quarter) - 1 AS yoy FROM dwd.financial_quarterly WHERE company_id = ?)
             LEFT JOIN (SELECT fiscal_year, fiscal_quarter, arg_max(eps_q, known_at) AS eps_q FROM dws.dws_fundamental WHERE company_id = ? AND known_at <= ?::TIMESTAMP GROUP BY ALL) USING (fiscal_year, fiscal_quarter)
             WHERE first_known_at <= ?::TIMESTAMP ORDER BY fiscal_year DESC, fiscal_quarter DESC LIMIT 8""", company, company, v["known_at"], v["known_at"])][::-1]), "第四季 EPS 是估計值：全年減前三季。"]
+
+    out += segments(q, company, v["known_at"])
 
     out += ["## 估值", table(["", "目前", "在自己十年中的位置"], [
         ["市值", usd(v["market_cap"]), ""], ["EV／營收", num(v["ev_sales"]), pct(v["ev_sales_pct_10y"])], ["本益比（近四季）", num(v["pe_ttm"]), ""],

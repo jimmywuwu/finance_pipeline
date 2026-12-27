@@ -9,6 +9,7 @@ from ..catalog import build as catalog
 from ..storage import Store
 from ..universe import ISSUER_TICKERS, PREDECESSORS, ROLES
 from . import model as m
+from . import segments
 from .metrics import METRICS
 
 FACT_FORMS = ("10-K", "10-Q", "20-F", "8-K")  # and their amendments; prospectuses and proxies only repeat numbers
@@ -30,6 +31,7 @@ TABLES = {
                      "value_after": "DOUBLE", "change_pct": "DOUBLE", "reported_before": "DOUBLE", "reported_after": "DOUBLE",
                      "split_ratio": "DOUBLE", "concept_before": "VARCHAR", "concept_after": "VARCHAR", "accession_before": "VARCHAR",
                      "accession_after": "VARCHAR"},
+    "fct_segment_revenue": segments.COLUMNS,
     "fct_price_daily": {"symbol": "VARCHAR", "company_id": "VARCHAR", "trade_date": "DATE", "open": "DOUBLE", "high": "DOUBLE", "low": "DOUBLE",
                         "close": "DOUBLE", "close_raw": "DOUBLE", "close_total_return": "DOUBLE", "volume": "BIGINT", "return_1d": "DOUBLE",
                         "dividend": "DOUBLE", "split_ratio": "DOUBLE", "currency": "VARCHAR"},
@@ -61,6 +63,7 @@ class Builder:
         self.companies()
         self.filings_and_calendar()
         self.financials()
+        self.segments()
         self.prices()
         self.macro()
         self.checks()
@@ -161,6 +164,26 @@ class Builder:
                             "split_ratio": o.factor / v.factor if v.reason == "split" else None, "concept_before": o.concept, "concept_after": v.concept,
                             "accession_before": o.accession, "accession_after": v.accession})
 
+    def segments(self):
+        if not self.con.execute("SELECT 1 FROM information_schema.tables WHERE table_schema = 'ods' AND table_name = 'sec_segment_fact_latest'").fetchone():
+            return
+        facts = defaultdict(list)
+        for f in _rows(self.con, f"""SELECT cik, accession_number, concept, period_start, period_end, value, decimals, dimensions FROM ods.sec_segment_fact_latest
+                WHERE unit = 'USD' AND period_start IS NOT NULL AND concept IN ({", ".join(f"'{c}'" for c in METRICS["revenue"].concepts)}) ORDER BY accession_number, concept, dimensions::VARCHAR"""):
+            c, at = self.cik.get(f["cik"]), self.accepted.get(f["accession_number"])
+            if c and at:
+                facts[c].append(f | {"known_at": at})
+        for c, fs in facts.items():
+            totals = {k[1:]: list(dict.fromkeys(v.value for v in vs)) for k, vs in self.fin[c].items() if k[0] == "revenue"}
+            rows, odd = segments.segment_revenue(fs, self.cal[c], totals)
+            self.t["fct_segment_revenue"] += [{"company_id": c, **r} for r in rows]
+            for axis, n in sorted(Counter(o[0] for o in odd).items()):
+                years = sorted({o[2] for o in odd if o[0] == axis})
+                self.note("categories_do_not_add_up", "info", c, axis, f"FY{years[0]}-FY{years[-1]}", f"{n} tables in filings: no set of categories equals revenue, level unknown")
+            newest = max((p for p in self.cal[c] if not p.inferred), key=lambda p: p.end)
+            if not any(r["period_type"] == "Q" and r["level"] == "top" and (r["fiscal_year"], r["fiscal_quarter"]) == (newest.fiscal_year, newest.fiscal_quarter) for r in rows):
+                self.note("segments_missing_in_newest_period", "warn", c, period=f"FY{newest.fiscal_year}Q{newest.fiscal_quarter}", detail="no revenue by category that adds up to the total")
+
     def prices(self):
         splits, div = m.split_events(self.actions), defaultdict(float)
         for a in self.actions:
@@ -248,9 +271,9 @@ class Builder:
         if identity_n and identity_bad > 0.02 * identity_n:
             self.note("balance_sheet_identity", "error", detail=f"{identity_bad} of {identity_n} balance sheets do not balance")
         for name, key in (("fct_financial", ("company_id", "metric", "period_type", "fiscal_year", "fiscal_quarter", "version")), ("fct_price_daily", ("symbol", "trade_date")),
-                          ("fct_macro", ("series_id", "obs_date")), ("fct_filing", ("company_id", "accession_number")), ("dim_fiscal_period", ("company_id", "fiscal_year", "fiscal_quarter"))):
+                          ("fct_macro", ("series_id", "obs_date")), ("fct_filing", ("company_id", "accession_number")), ("fct_segment_revenue", ("company_id", "axis", "category", "period_type", "fiscal_year", "fiscal_quarter", "version")), ("dim_fiscal_period", ("company_id", "fiscal_year", "fiscal_quarter"))):
             rows = self.t[name]
-            if not rows:
+            if not rows and name != "fct_segment_revenue":
                 self.note("empty_table", "error", detail=name)
             dup = [k for k, n in Counter(tuple(r[x] for x in key) for r in rows).items() if n > 1]
             if dup:

@@ -77,7 +77,11 @@ def dwd_views(con: duckdb.DuckDBPyConnection, store: Store) -> list[str]:
             FROM (SELECT *, min(known_at) OVER (PARTITION BY company_id, metric, period_type, fiscal_year, fiscal_quarter) AS first_known_at FROM dwd.fct_financial)
             WHERE is_latest AND period_type IN ('{flow}', 'I'){only} GROUP BY company_id, fiscal_year{extra}
             HAVING count(*) FILTER (metric IN ('net_income', 'revenue')) > 0""")
-    return [f"dwd.{t}" for t in (*cur["rows"], "fct_financial_latest", "fct_financial_asof(ts)", "financial_quarterly", "financial_annual")]
+    more = []
+    if "fct_segment_revenue" in cur["rows"]:  # not in builds made before this table existed
+        from .ads.segments import views
+        more = views(con)
+    return more + [f"dwd.{t}" for t in (*cur["rows"], "fct_financial_latest", "fct_financial_asof(ts)", "financial_quarterly", "financial_annual")]
 
 
 def dws_views(con: duckdb.DuckDBPyConnection, store: Store) -> list[str]:
