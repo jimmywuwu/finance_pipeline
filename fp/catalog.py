@@ -62,14 +62,14 @@ def dwd_views(con: duckdb.DuckDBPyConnection, store: Store) -> list[str]:
     cur = json.loads(store.get("dwd/_current.json"))
     con.execute("CREATE SCHEMA IF NOT EXISTS dwd")
     for t in cur["rows"]:
-        con.execute(f"CREATE OR REPLACE VIEW dwd.{t} AS SELECT * FROM read_parquet('{store.uri(f'dwd/build={cur["build"]}/{t}.parquet')}')")
+        con.execute(f"CREATE OR REPLACE VIEW dwd.{t} AS SELECT * FROM read_parquet('{store.uri(f'dwd/build={cur["build"]}/{t}.parquet')}', hive_partitioning = false)")
     con.execute("CREATE OR REPLACE VIEW dwd.fct_financial_latest AS SELECT * FROM dwd.fct_financial WHERE is_latest")
     con.execute("""CREATE OR REPLACE MACRO dwd.fct_financial_asof(ts) AS TABLE SELECT * FROM dwd.fct_financial WHERE known_at <= ts::TIMESTAMP
         QUALIFY row_number() OVER (PARTITION BY company_id, metric, period_type, fiscal_year, fiscal_quarter ORDER BY version DESC) = 1""")
     cols = ", ".join(f"max(value) FILTER (metric = '{x}') AS {x}" for x in METRICS)
-    # revised / estimated name the metrics of the row that were changed later, or computed from inputs that may not match
+    # revised / basis_warning name the metrics of the row that were changed later, or computed from inputs that may not match
     marks = ("list_sort(list(DISTINCT metric) FILTER (revised)) AS revised, "
-             "list_sort(list(DISTINCT metric) FILTER (quality <> 'ok')) AS mixed_basis")
+             "list_sort(list(DISTINCT metric) FILTER (quality NOT IN ('ok', 'scale_fixed'))) AS basis_warning")
     for name, flow, extra in (("financial_quarterly", "Q", ", fiscal_quarter, calendar_year, calendar_quarter"), ("financial_annual", "FY", "")):
         only = " AND fiscal_quarter = 4" if flow == "FY" else ""
         con.execute(f"""CREATE OR REPLACE VIEW dwd.{name} AS SELECT company_id, fiscal_year{extra}, max(period_end) AS period_end,

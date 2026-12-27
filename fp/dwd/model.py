@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, timezone
+from statistics import median
 from zoneinfo import ZoneInfo
 
 from .metrics import FORMULAS, METRICS, SPLIT_OVERRIDES
@@ -128,7 +129,7 @@ class Version:
     factor: float = 1.0
     source: str = "reported"  # reported | derived
     rule: str | None = None  # how a derived value was made
-    quality: str = "ok"  # ok | mixed_basis
+    quality: str = "ok"  # ok | mixed_basis | scale_fixed
     concept: str | None = None
     accession: str | None = None
     form: str | None = None
@@ -169,10 +170,9 @@ def versions(obs: list[Version], anchor=None) -> list[Version]:
     """Observations of one number over time -> one version per change. `anchor(accession)` feeds why()."""
     out: list[Version] = []
     for o in sorted(obs, key=lambda o: (o.known_at, o.accession or "")):
-        if out and out[-1].reported == o.reported and out[-1].factor == o.factor and out[-1].source == o.source:
-            continue
-        if out and out[-1].value == o.value and out[-1].source == o.source:
-            continue
+        if out and out[-1].source == o.source:
+            if out[-1].value == o.value or (o.reported is not None and (out[-1].reported, out[-1].factor) == (o.reported, o.factor)):
+                continue
         if out:
             r = why(out[-1], o, anchor(o.accession) if anchor else None)
             # after a split the number is only restated in new shares, with fewer digits: keep the precise one
@@ -202,7 +202,7 @@ def combine(parts: list[tuple[int, list[Version]]], rule: str, check_basis: bool
         val = sum(s * v.value for s, v in now)
         newest = max((v for _, v in now), key=lambda v: v.known_at)
         # subtracting nine months on the old basis from a year on the new one gives a wrong quarter: say so
-        mixed = any(v.quality != "ok" for _, v in now) or (check_basis and len({v.recast for _, v in now}) > 1)
+        mixed = any(v.quality == "mixed_basis" for _, v in now) or (check_basis and len({v.recast for _, v in now}) > 1)
         out.append(Version(t, val, source="derived", rule=rule, quality="mixed_basis" if mixed else "ok",
                            accession=newest.accession, form=newest.form, recast=any(v.recast for _, v in now)))
     return versions(out)
@@ -222,6 +222,65 @@ def merge(reported: list[Version], derived: list[Version]) -> list[Version]:
 
 
 Key = tuple[str, str, int, int]  # metric, period type, fiscal year, fiscal quarter
+
+
+def same_concept_as_the_year(best: dict, stats: dict):
+    """One filing, one metric, one fiscal year: use a single concept. E.g. share-based compensation is often reported for
+    three months as the expense in the income statement, but for nine months as the add-back in the cash flow statement."""
+    top: dict[tuple, int] = {}
+    for (key, acc), (rank, _) in best.items():
+        if METRICS[key[0]].kind == "flow" and key[1] != "Q":
+            k = (key[0], key[2], acc)
+            top[k] = min(rank, top.get(k, 99))
+    for (key, acc), (rank, _) in list(best.items()):
+        if key[1] == "Q" and rank > top.get((key[0], key[2], acc), 99):
+            del best[key, acc]
+            stats["quarter_on_another_concept"] += 1
+
+
+def fix_filer_errors(obs: dict[Key, list[Version]], stats: dict):
+    """Mistakes in the structured data itself (the printed reports are right). Only those that prove themselves are touched."""
+    # share counts filed in thousands or millions without saying so
+    for metric in ("shares_basic", "shares_diluted"):
+        vs = [o for k, seq in obs.items() if k[0] == metric for o in seq]
+        typical = median(o.value for o in vs) if vs else 0
+        for o in vs:
+            for scale in (1e3, 1e6):
+                if o.value > 0 and 0.1 < o.value * scale / typical < 10:
+                    o.value *= scale
+                    o.quality = "scale_fixed"
+                    stats["shares_scale_fixed"] += 1
+                    break
+    first = {k: min(seq, key=lambda o: o.known_at) for k, seq in obs.items()}
+    drop = set()
+    for (metric, t, fy, q), seq in obs.items():
+        if t != "Q" or METRICS[metric].kind != "flow":
+            continue
+        own, nxt = first[metric, t, fy, q], first.get((metric, t, fy + 1, q))
+        ytd, q1 = first.get((metric, "YTD", fy, q)), first.get((metric, "Q", fy, 1))
+        for o in seq:
+            # a year's quarters filed under the dates of the year before (Amazon, annual report 2012)
+            if nxt and o.value == nxt.value and differs(o.value, own.value, 0.02) and nxt.known_at < o.known_at:
+                drop.update((metric, fy, n, o.accession) for n in (1, 2, 3, 4))
+            # six or nine months filed as three
+            if ytd and q1 and q > 1 and o.value == ytd.value and abs(q1.value) > 0.01 * abs(o.value):
+                drop.add((metric, fy, q, o.accession))
+    # a loss per share filed without its minus sign: net income of the same period decides
+    for (metric, t, fy, q), seq in obs.items():
+        if metric in ("eps_basic", "eps_diluted"):
+            ni = {o.value > 0 for o in obs.get(("net_income", t, fy, q), ())}
+            if len(ni) == 1:
+                for o in seq:
+                    if (o.value > 0) not in ni and any(x.value * o.value < 0 for x in seq):
+                        drop.add((metric, fy, q, o.accession))
+    for (metric, t, fy, q), seq in list(obs.items()):
+        if t == "Q" or metric.startswith("eps"):
+            keep = [o for o in seq if (metric, fy, q, o.accession) not in drop or (t != "Q" and not metric.startswith("eps"))]
+            stats["wrong_tag_dropped"] += len(seq) - len(keep)
+            if keep:
+                obs[metric, t, fy, q] = keep
+            else:
+                del obs[metric, t, fy, q]
 
 
 def company_financials(symbol: str, facts: list[dict], cal: list[Period], splits) -> tuple[dict[Key, list[Version]], dict[str, int]]:
@@ -249,6 +308,7 @@ def company_financials(symbol: str, facts: list[dict], cal: list[Period], splits
                 stats["two_values_in_one_filing"] += 1
                 if abs((f["period_end"] - loc[1].end).days) < abs((cur[1]["period_end"] - loc[1].end).days):
                     best[key, f["accession"]] = (rank, f)
+    same_concept_as_the_year(best, stats)
     obs: dict[Key, list[Version]] = defaultdict(list)
     for (key, acc), (_, f) in best.items():
         unit, factor = METRICS[key[0]].unit, 1.0
@@ -256,6 +316,7 @@ def company_financials(symbol: str, facts: list[dict], cal: list[Period], splits
             factor = share_factor(symbol, splits, f["known_at"])
         v = f["value"] / factor if unit == "USD/shares" else f["value"] * factor
         obs[key].append(Version(f["known_at"], v, f["value"], factor, concept=f["concept"], accession=acc, form=f["form"]))
+    fix_filer_errors(obs, stats)
     # net income and total assets first: they tell a reclassification from a restatement
     base: dict[Key, list[Version]] = {}
     moved: dict[tuple, bool] = {}

@@ -201,6 +201,7 @@ class Builder:
         first_price = {}
         for r in self.t["fct_price_daily"]:
             first_price.setdefault(r["symbol"], r["trade_date"])
+        self.old_basis = set()
         identity_bad = identity_n = 0
         for c, fin in self.fin.items():
             last = lambda metric, t, fy, q: (fin.get((metric, t, fy, q)) or [None])[-1]  # noqa: E731
@@ -216,9 +217,9 @@ class Builder:
             for metric, d in METRICS.items():
                 t = "I" if d.kind == "stock" else "FY"
                 have = {k[2] for k in fin if k[0] == metric and k[1] == t and k[3] == 4}
-                gaps = [y for y in years if y not in have]
+                gaps = [y for y in years if y not in have and y >= XBRL_START]
                 if gaps and (d.core or have):
-                    hard = c == FOCUS["ticker"] and metric in ("revenue", "net_income", "total_assets") and any(y >= XBRL_START for y in gaps)
+                    hard = c == FOCUS["ticker"] and metric in ("revenue", "net_income", "total_assets")
                     self.note("missing_years", "error" if hard else "warn" if d.core else "info", c, metric, detail=", ".join(map(str, gaps)))
             # the newest filed period must be there
             newest = max((p for p in self.cal[c] if not p.inferred), key=lambda p: p.end)
@@ -230,8 +231,12 @@ class Builder:
                 per = f"FY{fy}" + ("" if t == "FY" else f"Q{q}")
                 if t == "FY" and METRICS[metric].kind == "flow":
                     qs = [last(metric, "Q", fy, i) for i in (1, 2, 3, 4)]
-                    if all(qs) and abs(sum(x.value for x in qs) - v.value) > 0.01 * max(abs(v.value), 1e7):
-                        self.note("quarters_do_not_add_up", "warn", c, metric, per, f"sum {sum(x.value for x in qs) / 1e6:.1f}M, year {v.value / 1e6:.1f}M")
+                    if all(qs) and abs(sum(x.value for x in qs) - v.value) > 0.01 * max(abs(v.value), 1e8):
+                        # companies often restate a year without restating its quarters
+                        known = any(m.differs(x[0].value, x[-1].value, m.MATERIAL) for x in (vs, *(fin[metric, "Q", fy, i] for i in (1, 2, 3, 4))))
+                        for i in (1, 2, 3, 4):
+                            self.old_basis.add((c, metric, "Q", fy, i))
+                        self.note("quarters_on_another_basis" if known else "quarters_do_not_add_up", "info" if known else "warn", c, metric, per, f"sum {sum(x.value for x in qs) / 1e6:.1f}M, year {v.value / 1e6:.1f}M")
                 if metric == "total_assets":
                     le = last("liabilities_and_equity", t, fy, q)
                     if le:
@@ -247,8 +252,11 @@ class Builder:
                     ni, sh = last("net_income", t, fy, q), last("shares_diluted", t, fy, q)
                     if ni and sh and sh.value and abs(ni.value / sh.value - v.value) > max(0.06 * abs(v.value), 0.011 / min(v.factor, 1e9)):
                         self.note("eps_identity", "warn", c, metric, per, f"EPS {v.value:.3f}, net income / shares {ni.value / sh.value:.3f}")
-                if v.quality != "ok":
+                if v.quality == "mixed_basis":
                     self.note("mixed_basis", "info", c, metric, per, f"{v.rule}: the inputs may be on different reporting bases")
+        for r in self.t["fct_financial"]:
+            if r["is_latest"] and r["quality"] == "ok" and (r["company_id"], r["metric"], r["period_type"], r["fiscal_year"], r["fiscal_quarter"]) in self.old_basis:
+                r["quality"] = "sum_differs_from_year"
         if identity_n and identity_bad > 0.02 * identity_n:
             self.note("balance_sheet_identity", "error", detail=f"{identity_bad} of {identity_n} balance sheets do not balance")
         for name, key in (("fct_financial", ("company_id", "metric", "period_type", "fiscal_year", "fiscal_quarter", "version")), ("fct_price_daily", ("symbol", "trade_date")),
