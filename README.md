@@ -133,6 +133,7 @@ export FRED_API_KEY=...                    # FRED 官方 API，免費申請；�
 | `sec_submissions` | `sec_company`、`sec_filing` | 陣列長度一致、CIK 相符、申報數不能減少、accession 不重複 |
 | `sec_companyfacts` | `sec_fact` | CIK 相符、fact 必要欄位齊全、筆數下降超過 5% 就隔離、最新申報日不能倒退 |
 | `sec_segments` | `sec_segment_fact` | 逐份 10-K、10-Q 的 XBRL 檔：部門、產品、地區、主要客戶。申報人必須相符；每份只抓一次。範圍是 `SEGMENT_TICKERS` |
+| `sec_filing_text` | `sec_filing_item` | 年報與 8-K 主文件的文字，依項目（業務、風險因素、完成併購…）切段，不含附件（財報新聞稿）。年報抓全部公司，8-K 只抓 `EVENT_TICKERS`。每份只抓一次，一次最多 300 份，沒抓完的下次接著抓。查詢用 `dwd.filing_text`；事件加當天股價反應用 `dwd.company_event` |
 | `yahoo_prices` | `price_bar`、`corporate_action` | 代號相符、OHLC 合理、歷史不能縮短、和上一份快照重疊期間的收盤價差距要在 1% 內（新的分割會自動換算） |
 | `fred` | `fred_observation` | 必須是官方 API 的 JSON、未經轉換（units=lin）、觀測值沒有分頁缺漏、日期遞增、最新日期不能倒退；修訂值會記警告 |
 
