@@ -41,6 +41,6 @@ def test_events_with_the_reaction_of_the_share():
         CREATE TABLE ods.sec_filing_item_latest AS SELECT 1::BIGINT AS cik, 'a-1' AS accession_number, 'event' AS kind, '2.01' AS item, 'Completion' AS title, 1 AS position, 3 AS chars, 'abc' AS text;
         CREATE TABLE dwd.fct_filing AS SELECT 'MRVL' AS company_id, 1::BIGINT AS cik, 'a-1' AS accession_number, '8-K' AS form, DATE '2018-07-06' AS filing_date, NULL::DATE AS report_date,
             DATE '2018-07-06' AS reaction_date, 'd.htm' AS primary_document;
-        CREATE TABLE dwd.fct_price_daily AS SELECT 'MRVL' AS symbol, DATE '2018-07-06' AS trade_date, 0.02 AS return_1d""")
+        CREATE TABLE dwd.fct_price_daily AS SELECT 'MRVL' AS symbol, DATE '2018-07-06' AS trade_date, 0.02::DOUBLE AS return_1d""")
     text_views(con)
     assert con.sql("SELECT company_id, item, reaction, url FROM dwd.company_event").fetchall() == [("MRVL", "2.01", 0.02, "https://www.sec.gov/Archives/edgar/data/1/a1/d.htm")]
