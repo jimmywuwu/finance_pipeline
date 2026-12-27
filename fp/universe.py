@@ -1,8 +1,14 @@
 """What batch 1 ingests. Every symbol / series is here so a change of scope is one reviewed diff."""
 
-# Marvell filed under two SEC registrants: the Bermuda parent until the 2021 redomicile, then the Delaware one.
-# Both are listed explicitly (the ticker map only knows the current registrant). Verified against EDGAR submissions.
-FOCUS = {"ticker": "MRVL", "ciks": {1058057: "Marvell Technology Group Ltd (2000-2021)", 1835632: "Marvell Technology, Inc. (2021-)"}}
+FOCUS = {"ticker": "MRVL"}
+
+# Earlier SEC registrants of the same business, oldest first. The ticker map only knows the current one, so a holding
+# company change or redomicile silently cuts the history unless it is listed here.
+PREDECESSORS = {
+    "MRVL": {1058057: "Marvell Technology Group Ltd"},  # Bermuda parent until the 2021 redomicile
+    "AVGO": {1441634: "Avago Technologies", 1649338: "Broadcom Ltd"},  # until 2016; until the 2018 redomicile
+    "GOOGL": {1288776: "Google Inc"},  # until the 2015 Alphabet holding company
+}
 
 # Peers: Greenblatt ranking, Marks valuation percentiles, O'Neil relative strength, Lynch inventory comparison.
 PEERS = ["AVGO", "NVDA", "AMD", "QCOM", "INTC", "TXN", "ADI", "MCHP", "NXPI", "MU"]

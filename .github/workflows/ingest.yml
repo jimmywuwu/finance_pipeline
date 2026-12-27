@@ -9,13 +9,17 @@ on:
       sources:
         description: "Sources, separated by spaces (empty = all)"
         default: ""
+      dwd_only:
+        description: "Skip fetching, only rebuild DWD from the stored ODS"
+        type: boolean
+        default: false
       sql:
         description: "Read only: queries to run instead of an ingest, separated by ';' (results are in the run summary)"
         default: ""
 permissions:
   contents: read
 concurrency:
-  group: ingest # two runs must not write state/ at the same time
+  group: ${{ inputs.sql && format('query-{0}', github.run_id) || 'ingest' }} # read-only queries neither wait for an ingest nor push one out of the queue
   cancel-in-progress: false
 jobs:
   ingest:
@@ -48,7 +52,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
-      - run: pip install -q -r requirements.txt && make artifact
+      - id: package
+        run: pip install -q -r requirements.txt && make artifact
       - name: Query
         if: inputs.sql != ''
         run: |
@@ -57,10 +62,13 @@ jobs:
           done <<< "$SQL"
           [ ! -e failed ]
       - name: Ingest
-        if: inputs.sql == ''
+        if: inputs.sql == '' && !inputs.dwd_only
         run: |
           read -ra sources <<< "$SOURCES"
           python dist/fp.pyz ingest "${sources[@]}"
+      - name: Build DWD # also after a failed source: the other sources are still new
+        if: always() && !cancelled() && inputs.sql == '' && steps.package.outcome == 'success'
+        run: python dist/fp.pyz dwd
       - name: Status
         if: always() && !cancelled() && inputs.sql == ''
         run: |

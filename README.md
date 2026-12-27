@@ -2,9 +2,9 @@
 
 以 Marvell（MRVL）為核心的投資數倉，目標是讓 Greenblatt、Graham、O'Neil、Lynch、Buffett、Marks、Dalio、Fisher、Simons 九種投資框架共用同一套事實底座。運算用 DuckDB，排程與執行用 [dataplatform](https://github.com/jimmywuwu/dataplatform) 的 `python-batch` 任務。
 
-目前進度：**第 1 批 ODS**（SEC 代號對照、申報索引、XBRL 財報、Yahoo 價量、FRED 最小集合）。DWD、DWS 還沒設計。
+目前進度：**第 1 批 ODS**（SEC 代號對照、申報索引、XBRL 財報、Yahoo 價量、FRED 最小集合）與 **DWD**（統一科目的財報、修訂紀錄、價格、總經、申報）。DWS 還沒做。
 
-## 分層（目前只有 ODS）
+## ODS：原始資料與變動
 
 ```
 raw/        原始回應，以 sha256 定址，永不覆寫。第一份存完整檔，之後只存和它的差異（差異沒有明顯較小時就存完整檔）；.meta.json 記錄第一次看到的時間
@@ -25,6 +25,42 @@ runs/       每次執行的摘要（程式版本、平台 instance id、各來�
 
 每列的 `_raw_sha256`、`_first_seen_at` 指向第一次出現這個值的快照，`fp raw <來源> <sha>` 可以取出當時的原始回應。
 
+## DWD：清理過的資料
+
+`fp dwd` 每次都從 ODS 全部重算，檢查通過才換上新版；沒通過時舊版繼續使用，原因寫在 `dwd/_failed.json`。排程在每天抓完資料後自動執行。
+
+| 表 | 一列代表 |
+|---|---|
+| `dwd.dim_company`、`dim_company_cik` | 一家公司；它用過的每個 SEC 註冊號與申報期間（MRVL、AVGO、GOOGL 換過主體） |
+| `dwd.dim_fiscal_period` | 一家公司的一個財季：起訖日、對應的日曆季（跨公司比較用這個） |
+| `dwd.fct_financial` | 一家公司、一個科目、一個期間的**一個版本** |
+| `dwd.fct_revision` | 一次數字變動：前後值、日期、原因、前後兩份申報 |
+| `dwd.fct_price_daily` | 一檔股票的一個交易日（分割調整價、當時的實際價、含息價、日報酬） |
+| `dwd.fct_macro` | 一個總經序列的一天，附估計的公布日 |
+| `dwd.fct_filing` | 一份申報：受理時間（UTC）、盤前盤中盤後、市場第一個能反應的交易日、是否為財報公告 |
+| `dwd.quality` | 一則檢查結果 |
+
+平常用這三種：
+
+```sql
+SELECT * FROM dwd.financial_quarterly WHERE company_id = 'MRVL';      -- 每季一列、每個科目一欄，最新版本；financial_annual 是每年一列
+SELECT * FROM dwd.fct_financial_asof('2017-01-15') WHERE ...;         -- 當天市場看得到的版本，回測用這個
+SELECT * FROM dwd.fct_revision WHERE company_id = 'MRVL';             -- 哪些數字改過、為什麼
+```
+
+`fct_financial` 要知道的欄位：
+
+- `period_type`：`Q` 單季、`YTD` 前六或九個月、`FY` 全年、`I` 期末餘額。
+- `value` 已換算成目前的股數（只影響每股數字與股數），`value_reported` 是申報原值，`split_factor` 是換算倍數。
+- `known_at`（UTC）：這個版本公開的時間。推算值以最後一個輸入公開的時間為準。
+- `revised`：和第一次公布的數字差超過 0.5%。寬表的 `revised` 欄列出該期被改過的科目。寬表的 `first_known_at` 是該期營收或淨利第一次公開的時間，`last_changed_at` 是這一列最後一次有數字變動的時間。
+- `source`：`reported` 或 `derived`，算法在 `derivation`。第四季公司通常不單獨申報，由全年減前九個月得到；第四季的每股盈餘與加權股數不能這樣算，所以多半留空。
+- `quality`：`mixed_basis` 表示推算用的兩個數字可能是不同口徑；`sum_differs_from_year` 表示四季加總和全年不符，通常是公司只重編了全年；`scale_fixed`、`sign_fixed` 表示申報檔把單位或正負號標錯，已修正（原值在 `value_reported`）。前兩種會列在寬表的 `basis_warning`。`sum_differs_from_year` 是用今天的資料判斷的，只標在最新版本上，不要用在回測。
+
+修訂原因（`fct_revision.reason`）只依數字判斷，判斷不了就寫 `unknown`：`split` 股票分割、`reclassified` 科目重分類（同一份申報裡淨利或總資產沒變）、`restated` 重編（淨利或總資產也變了）、`concept_changed` 公司換了申報科目、`sign_flip` 正負號相反、`minor` 不超過 0.5%、`now_reported` 原本是推算值、後來公司公布、`input_revised` 推算用的數字被改。
+
+科目對照在 `fp/dwd/metrics.py`，規則在 `fp/dwd/model.py`。
+
 ## 使用
 
 ```bash
@@ -36,6 +72,7 @@ export FRED_API_KEY=...                    # FRED 官方 API，免費申請；�
 .venv/bin/python -m fp ingest yahoo_prices --only MRVL,^SOX
 .venv/bin/python -m fp status
 .venv/bin/python -m fp sql "SELECT _target, count(*) FROM ods.price_bar_latest GROUP BY 1"
+.venv/bin/python -m fp dwd                 # 從 ODS 重算 DWD；--dry-run 只檢查不發布
 .venv/bin/python -m fp catalog --db warehouse.duckdb   # 產生 views 檔，可用 duckdb CLI 開
 .venv/bin/python -m fp reparse fred        # 只靠 raw/ 重建 ODS：升 parser_version、放行隔離的快照，或從舊格式升級時使用
 .venv/bin/python -m fp accept yahoo_prices <sha> --by jimmy --reason "..."   # 放行連續性檢查失敗的快照
@@ -87,4 +124,6 @@ export FRED_API_KEY=...                    # FRED 官方 API，免費申請；�
 - `BAMLH0A0HYM2` 在 FRED 上只有近三年，長期信用利差用 `BAA10Y`。
 - Yahoo 是唯一的價格來源，沒有第二來源可交叉比對；它的收盤價已做分割調整，所以欄位叫 `close_split_adj`。
 - XBRL 從 2009 年開始，更早的財報不在 `sec_fact`。
-- 同業只抓目前的 CIK。AVGO 在 2018 年換過註冊主體，之前的申報沒有涵蓋；MRVL 的新舊兩個 CIK 都有。
+- 公司用自訂科目申報的數字不在 SEC 的 companyfacts 裡，例如 NVDA 部分年度的全年資本支出、GOOGL 多數年度的加權股數（分股別申報）。缺的年份列在 `dwd.quality` 的 `missing_years`。
+- NXPI 在 2019 年以前申報 20-F，沒有 10-Q，早年只有部分單季數字，財季起訖日有些是推定的（`inferred`）。
+- 總經的公布日是固定天數的估計，數值是今天的修訂後版本，不是當時公布的初值；FRED 開始抓之後的修訂才留有紀錄。
