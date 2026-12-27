@@ -120,12 +120,17 @@ def segment_revenue(facts: list[dict], cal: list[m.Period], totals: dict) -> tup
     for (axis, ptype, fy, q), found in sets.items():
         if ptype == "FY":
             for known, keys, top in found:
-                vs = [x for k in keys for x in series.get((axis, k, "Q", fy, 4), []) if x.source == "derived" and x.known_at == known]
-                q4 = [next((x for x in series.get((axis, k, "Q", fy, 4), []) if x.source == "derived" and x.known_at == known), None) for k in top]
-                off = all(q4) and (t := totals.get(("Q", fy, 4))) and min(abs(sum(x.value for x in q4) - v) / abs(v) for v in t) > 0.01
-                if off or any(x.quality == "mixed_basis" or x.value < 0 for x in vs):
-                    for x in vs:
-                        x.quality = "mixed_basis"
+                now = {k: v for k in keys if (v := m.at(series.get((axis, k, "Q", fy, 4), []), known)) and v.source == "derived"}
+                sums = [sum(now[k].value for k in top)] if all(k in now for k in top) else []
+                ts = totals.get(("Q", fy, 4), ())
+                off = ts and (any(min(abs(x / t - 1) for t in ts if t) > 0.01 for x in sums) or any(v.value > 1.01 * max(ts) for v in now.values()))
+                if off or any(v.quality == "mixed_basis" or v.value < 0 for v in now.values()):
+                    for k, v in now.items():
+                        if v.known_at == known:
+                            v.quality = "mixed_basis"
+                        elif v.quality != "mixed_basis":  # the same number, but no longer comparable from this day on
+                            vs = series[axis, k, "Q", fy, 4]
+                            vs.insert(vs.index(v) + 1, replace(v, known_at=known, quality="mixed_basis"))
 
     def superseded_at(axis, k, ptype, fy, q):
         """When a later filing split the same period into a complete set without this category."""
