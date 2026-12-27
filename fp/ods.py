@@ -190,8 +190,11 @@ class Engine:
         return f"ods/_done/{src.name}/parser={src.parser_version}/{sha}.json"
 
     def parse(self, src: Source, target: str, sha: str, body: bytes, first_seen: str, out: Outcome):
-        if self.done_key(src, sha) in self.puts or self.ctx.store.exists(self.done_key(src, sha)):
-            return  # this exact snapshot is already in ODS for this parser version
+        done, state = self.done_key(src, sha), f"state/{src.name}/{target}.json"
+        if done in self.puts or self.ctx.store.exists(done):
+            # already in ODS for this parser version, unless it came in under another target with the very same bytes
+            if self.replay or state in self.puts or self.ctx.store.exists(state):
+                return
         rec = {"run_id": self.ctx.run_id, "source": src.name, "target": target, "sha256": sha, "parser_version": src.parser_version,
                "code_version": code_version(), "parsed_at": utcnow()}
         last = self.previous(src, target)

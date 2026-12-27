@@ -214,3 +214,16 @@ def test_truncated_download_is_retried(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: replies.pop(0))
     r = Http(sleep=lambda s: None).get("https://example.com/x", {})
     assert r.body == b"payload" * 100 and r.attempts == 3
+
+
+def test_the_same_bytes_under_two_targets_are_both_kept(tmp_path):
+    from fp.ods import Outcome
+    from fp.sources.sec_filing_text import SecFilingText
+    store, src = LocalStore(str(tmp_path)), SecFilingText()
+    body = b"<p>Item 8.01 Other Events</p><p>" + b"The same notice. " * 30 + b"</p>"
+    for run_id in "ab":  # the second run must add nothing
+        eng = Engine(Context(Config("", None, None, "k"), store, run_id))
+        for key in ("1_x_event", "1_y_event"):
+            eng.parse(src, key, "f" * 64, body, "2024-01-01T00:00:00Z", Outcome())
+        eng.commit(src)
+    assert build(store)[0].sql("SELECT accession_number FROM ods.sec_filing_item ORDER BY 1").fetchall() == [("x",), ("y",)]

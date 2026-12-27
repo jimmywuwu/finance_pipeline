@@ -89,7 +89,7 @@ def sections(text: str) -> list[dict]:
 
 class SecFilingText(Source):
     name = "sec_filing_text"
-    parser_version = "1"
+    parser_version = "2"
     needs = SEC_NEEDS
     tables = {"sec_filing_item": {"cik": "BIGINT", "accession_number": "VARCHAR", "kind": "VARCHAR", "item": "VARCHAR", "title": "VARCHAR", "position": "INTEGER",
                                   "chars": "INTEGER", "text": "VARCHAR"}}
@@ -118,8 +118,10 @@ class SecFilingText(Source):
         require(len(text) > 200, f"almost no text: {len(text)} characters")
         if kind == "event":
             text = re.split(r"\n\s*SIGNATURES?\s*\n", text)[0]
-        # what cannot be cut is kept whole
-        rows = sections(text) or [{"item": "all", "title": None, "text": text}]
+        rows = sections(text)
+        # what cannot be cut is kept whole; so is a report whose only numbered lines are an index of its own headings (Intel)
+        if not rows or kind == "annual" and sum(len(r["text"]) for r in rows) < len(text) / 2:
+            rows = [{"item": "all", "title": None, "text": text}]
         return {"sec_filing_item": [{"cik": int(cik), "accession_number": acc, "kind": kind, "item": r["item"], "title": r["title"], "position": i, "chars": len(r["text"]), "text": r["text"]}
                                     for i, r in enumerate(rows, 1)]}
 

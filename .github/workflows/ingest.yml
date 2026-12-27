@@ -13,6 +13,10 @@ on:
         description: "Skip fetching, only rebuild DWD and DWS from the stored ODS"
         type: boolean
         default: false
+      reparse:
+        description: "Skip fetching, rebuild the ODS of `sources` from the stored raw files (after a new parser version)"
+        type: boolean
+        default: false
       sql:
         description: "Read only: queries to run instead of an ingest, separated by ';' (results are in the run summary)"
         default: ""
@@ -41,6 +45,7 @@ jobs:
       FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
       SOURCES: ${{ inputs.sources }}
+      COMMAND: ${{ inputs.reparse && 'reparse' || 'ingest' }}
       SQL: ${{ inputs.sql }}
       REPORT: ${{ inputs.report }}
     steps:
@@ -72,7 +77,8 @@ jobs:
         if: inputs.sql == '' && inputs.report == '' && !inputs.dwd_only
         run: |
           read -ra sources <<< "$SOURCES"
-          python dist/fp.pyz ingest "${sources[@]}"
+          if [ "$COMMAND" = reparse ] && [ -z "$SOURCES" ]; then echo "::error::name the sources to reparse"; exit 1; fi
+          python dist/fp.pyz "$COMMAND" "${sources[@]}"
       - name: Build DWD # also after a failed source: the other sources are still new
         if: always() && !cancelled() && inputs.sql == '' && inputs.report == '' && steps.package.outcome == 'success'
         run: python dist/fp.pyz dwd

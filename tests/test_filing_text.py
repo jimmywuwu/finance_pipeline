@@ -44,3 +44,9 @@ def test_events_with_the_reaction_of_the_share():
         CREATE TABLE dwd.fct_price_daily AS SELECT 'MRVL' AS symbol, DATE '2018-07-06' AS trade_date, 0.02::DOUBLE AS return_1d""")
     text_views(con)
     assert con.sql("SELECT company_id, item, reaction, url FROM dwd.company_event").fetchall() == [("MRVL", "2.01", 0.02, "https://www.sec.gov/Archives/edgar/data/1/a1/d.htm")]
+
+
+def test_a_report_with_only_an_index_of_items_is_kept_whole():
+    doc = b"<p>" + b"</p><p>".join([b"Our transformation. " * 40] * 5) + b"</p><p>Item 1. Business pages 4-9</p><p>Item 1A. Risk Factors page 50</p>"
+    rows = SecFilingText().parse(doc, "1_a_annual")["sec_filing_item"]
+    assert [r["item"] for r in rows] == ["all"] and "transformation" in rows[0]["text"]
