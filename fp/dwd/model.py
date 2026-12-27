@@ -261,7 +261,7 @@ def fix_filer_errors(obs: dict[Key, list[Version]], stats: dict):
         for o in seq:
             # a year's quarters filed under the dates of the year before (Amazon, annual report 2012)
             if nxt and o.value == nxt.value and differs(o.value, own.value, 0.02) and nxt.known_at < o.known_at:
-                drop.update((metric, fy, n, o.accession) for n in (1, 2, 3, 4))
+                drop.update((x, fy, n, o.accession) for n in (1, 2, 3, 4) for x in (METRICS if metric in ("revenue", "net_income") else [metric]))
             # six or nine months filed as three
             if ytd and q1 and q > 1 and o.value == ytd.value and abs(q1.value) > 0.01 * abs(o.value):
                 drop.add((metric, fy, q, o.accession))

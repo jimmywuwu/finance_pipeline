@@ -280,8 +280,10 @@ def run(store: Store, dry_run: bool = False, run_id: str | None = None) -> dict:
         tables = Builder(con).build()
         con.close()
         prev = json.loads(store.get(CURRENT)) if store.exists(CURRENT) else None
+        # the same code on more data must not give fewer rows; new rules may, within reason
+        keep = 0.95 if prev and prev.get("code_version") == code_version() else 0.8
         for name, n in (prev or {}).get("rows", {}).items():
-            if name != "quality" and len(tables.get(name, ())) < 0.95 * n:
+            if name != "quality" and len(tables.get(name, ())) < keep * n:
                 tables["quality"].append({"check_name": "table_shrank", "severity": "error", "detail": f"{name}: {n} -> {len(tables.get(name, ()))} rows"})
         rows = {k: len(v) for k, v in tables.items()}
         errors = [f"{q['check_name']} {q.get('company_id') or ''} {q.get('metric') or ''} {q['detail']}".replace("  ", " ") for q in tables["quality"] if q["severity"] == "error"]
@@ -289,7 +291,7 @@ def run(store: Store, dry_run: bool = False, run_id: str | None = None) -> dict:
         out["sources"] = {"dwd": {"ok": not errors, **({"errors": errors} if errors else {})}}
         out["status"] = "failed" if errors else "succeeded"
         if not dry_run and not errors:
-            publish(store, run_id, tables, {"build": run_id, "built_at": utcnow(), "rows": rows, "previous": prev and prev["build"]})
+            publish(store, run_id, tables, {"build": run_id, "code_version": code_version(), "built_at": utcnow(), "rows": rows, "previous": prev and prev["build"]})
         elif errors and not dry_run:
             store.put("dwd/_failed.json", json.dumps(out, indent=1).encode(), overwrite=True)
         out["tables"] = tables
