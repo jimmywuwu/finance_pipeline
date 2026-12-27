@@ -3,11 +3,13 @@
   fp ingest [SOURCE ...] [--only KEY,...]   fetch + parse (default: all sources, in dependency order)
   fp reparse [SOURCE ...]                   rebuild ODS from raw/ for the current parser versions
   fp dwd [--dry-run]                        rebuild the cleaned model (dwd.*) from ODS and publish it if its checks pass
+  fp dws [--dry-run]                        rebuild the shared metrics (dws.*, and through them ads.*) from DWD
   fp accept SOURCE SHA --by NAME --reason   release a reviewed snapshot from quarantine
   fp raw SOURCE SHA                         print a stored payload exactly as it was received
   fp status [-n N]                          recent runs, quarantine
   fp catalog [--db FILE]                    write a DuckDB file with views over the lake
-  fp sql "SELECT ..."                       query the lake through the catalog
+  fp report TICKER [--date D]               one page on a company: trend, valuation, peers, each school's checks
+  fp sql "SELECT ...; ..."                     query the lake through the catalog
 
 Configuration comes from the environment: FP_STORE, S3_ENDPOINT, SEC_USER_AGENT, FRED_API_KEY, AWS_* (see README).
 """
@@ -38,10 +40,12 @@ def main(argv=None):
     p = sub.add_parser("ingest"); p.add_argument("sources", nargs="*"); p.add_argument("--only", default="")
     p = sub.add_parser("reparse"); p.add_argument("sources", nargs="*")
     p = sub.add_parser("dwd"); p.add_argument("--dry-run", action="store_true")
+    p = sub.add_parser("dws"); p.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("accept"); p.add_argument("source"); p.add_argument("sha"); p.add_argument("--by", required=True); p.add_argument("--reason", required=True)
     p = sub.add_parser("raw"); p.add_argument("source"); p.add_argument("sha")
     p = sub.add_parser("status"); p.add_argument("-n", type=int, default=5)
     p = sub.add_parser("catalog"); p.add_argument("--db", default="warehouse.duckdb")
+    p = sub.add_parser("report"); p.add_argument("tickers", nargs="+"); p.add_argument("--date")
     p = sub.add_parser("sql"); p.add_argument("query")
     a = ap.parse_args(argv)
     # Kubernetes stops a job with SIGTERM (timeout, user stop): unwind so manifests and the run record are still written
@@ -56,9 +60,9 @@ def main(argv=None):
         print(json.dumps(summary, indent=1))
         return 0 if summary["status"] == "succeeded" else 1
 
-    if a.cmd == "dwd":
-        from .dwd.build import run as build_dwd
-        out = build_dwd(store, dry_run=a.dry_run)
+    if a.cmd in ("dwd", "dws"):
+        from importlib import import_module
+        out = import_module(f".{a.cmd}.build", __package__).run(store, dry_run=a.dry_run)
         for q in out.pop("tables", {}).get("quality", []):
             if q["severity"] != "info":
                 print("  ".join(str(q[k]) for k in ("severity", "check_name", "company_id", "metric", "period", "detail") if q.get(k)))
@@ -102,10 +106,23 @@ def main(argv=None):
         con.close()
         print(f"{a.db}: " + ", ".join(made))
         return 0
+    if a.cmd == "report":
+        from .ads.report import report
+        con, _ = build(store)
+        print("\n\n---\n\n".join(report(con, t, a.date) for t in a.tickers))
+        return 0
     if a.cmd == "sql":
         con, _ = build(store)
-        con.sql(a.query).show(max_rows=60, max_width=220)
-        return 0
+        failed = 0
+        for q in filter(str.strip, a.query.split(";")):  # one connection for all of them: opening the lake is the slow part
+            try:
+                r = con.sql(q)
+                if r is not None:
+                    r.show(max_rows=60, max_width=220)
+            except Exception as e:
+                failed += 1
+                print(f"{type(e).__name__}: {e}")
+        return 1 if failed else 0
 
 
 if __name__ == "__main__":

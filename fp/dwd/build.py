@@ -1,28 +1,17 @@
-"""Builds DWD from ODS and publishes it as one unit.
-
-  dwd/build=<run>/<table>.parquet   a complete set of tables
-  dwd/_current.json                 which build is live; written last, so readers never see half a build
-
-Everything is recomputed from ODS every time (no state to drift). A build whose gate checks fail is not published: the
-previous one stays live and dwd/_failed.json says why. The two newest builds are kept.
-"""
+"""Builds DWD from ODS. Everything is recomputed from ODS every time (no state to drift); see publish.py for how it goes live."""
 from __future__ import annotations
 
-import json
-import os
-import tempfile
 from collections import Counter, defaultdict
 from datetime import datetime
 
+from .. import publish
 from ..catalog import build as catalog
-from ..ods import code_version, new_run_id, utcnow, write_parquet
 from ..storage import Store
-from ..universe import CUSTOMERS, FOCUS, ISSUER_TICKERS, PREDECESSORS
+from ..universe import ISSUER_TICKERS, PREDECESSORS, ROLES
 from . import model as m
 from .metrics import METRICS
 
 FACT_FORMS = ("10-K", "10-Q", "20-F", "8-K")  # and their amendments; prospectuses and proxies only repeat numbers
-CURRENT = "dwd/_current.json"
 XBRL_START = 2010  # fiscal years from which every company's annual report carries structured data
 
 TABLES = {
@@ -30,7 +19,7 @@ TABLES = {
                     "fiscal_year_end_month": "INTEGER"},
     "dim_company_cik": {"company_id": "VARCHAR", "cik": "BIGINT", "name": "VARCHAR", "is_current": "BOOLEAN", "first_filing": "DATE", "last_filing": "DATE"},
     "dim_fiscal_period": {"company_id": "VARCHAR", "fiscal_year": "INTEGER", "fiscal_quarter": "INTEGER", "period_start": "DATE", "period_end": "DATE",
-                          "calendar_year": "INTEGER", "calendar_quarter": "INTEGER", "inferred": "BOOLEAN"},
+                          "calendar_year": "INTEGER", "calendar_quarter": "INTEGER", "weeks": "INTEGER", "inferred": "BOOLEAN"},
     "fct_financial": {"company_id": "VARCHAR", "metric": "VARCHAR", "period_type": "VARCHAR", "fiscal_year": "INTEGER", "fiscal_quarter": "INTEGER",
                       "period_start": "DATE", "period_end": "DATE", "calendar_year": "INTEGER", "calendar_quarter": "INTEGER",
                       "version": "INTEGER", "is_latest": "BOOLEAN", "known_at": "TIMESTAMP", "value": "DOUBLE", "value_reported": "DOUBLE",
@@ -87,8 +76,7 @@ class Builder:
                 self.note("company_missing", "error", t, detail="no SEC registrant in ODS")
                 continue
             c = names[cik]
-            role = "focus" if t == FOCUS["ticker"] else "customer" if t in CUSTOMERS else "peer"
-            self.t["dim_company"].append({"company_id": t, "name": c["name"], "role": role, "cik": cik, "sic": c["sic"], "industry": c["sic_description"]})
+            self.t["dim_company"].append({"company_id": t, "name": c["name"], "role": ROLES[t], "cik": cik, "sic": c["sic"], "industry": c["sic_description"]})
             for k in [*PREDECESSORS.get(t, {}), cik]:
                 if k not in names:
                     self.note("predecessor_missing", "warn", t, detail=f"CIK {k} is not in ODS: history before the change is cut")
@@ -134,7 +122,7 @@ class Builder:
             r["fiscal_year_end_month"] = Counter((p.end - m.timedelta(days=7)).month for p in cal if p.fiscal_quarter == 4).most_common(1)[0][0] if cal else None
             for p in cal:
                 self.t["dim_fiscal_period"].append({"company_id": c, "fiscal_year": p.fiscal_year, "fiscal_quarter": p.fiscal_quarter, "period_start": p.start,
-                                                    "period_end": p.end, "calendar_year": p.calendar[0], "calendar_quarter": p.calendar[1], "inferred": p.inferred})
+                                                    "period_end": p.end, "calendar_year": p.calendar[0], "calendar_quarter": p.calendar[1], "weeks": p.weeks, "inferred": p.inferred})
 
     def financials(self):
         self.actions = _rows(self.con, "SELECT * FROM ods.corporate_action_latest")
@@ -142,7 +130,7 @@ class Builder:
         wanted = ", ".join(f"'{c}'" for c in sorted({c for d in METRICS.values() for c in d.concepts}))
         facts = defaultdict(list)
         for f in _rows(self.con, f"""SELECT cik, concept, unit, period_start, period_end, value, accession_number AS accession, form, filed
-                FROM ods.sec_fact_latest WHERE taxonomy = 'us-gaap' AND concept IN ({wanted}) AND value IS NOT NULL"""):
+                FROM ods.sec_fact_latest WHERE taxonomy IN ('us-gaap', 'dei') AND concept IN ({wanted}) AND value IS NOT NULL"""):
             if f["cik"] in self.cik and f["form"].removesuffix("/A") in FACT_FORMS:
                 # without an acceptance time: the end of the filing day
                 f["known_at"] = self.accepted.get(f["accession"]) or datetime.combine(f["filed"], m.time(23, 59))
@@ -219,7 +207,7 @@ class Builder:
                 have = {k[2] for k in fin if k[0] == metric and k[1] == t and k[3] == 4}
                 gaps = [y for y in years if y not in have and y >= XBRL_START]
                 if gaps and (d.core or have):
-                    hard = c == FOCUS["ticker"] and metric in ("revenue", "net_income", "total_assets")
+                    hard = metric in ("revenue", "net_income", "total_assets") and len(gaps) > len(years) / 2
                     self.note("missing_years", "error" if hard else "warn" if d.core else "info", c, metric, detail=", ".join(map(str, gaps)))
             # the newest filed period must be there
             newest = max((p for p in self.cal[c] if not p.inferred), key=lambda p: p.end)
@@ -273,46 +261,10 @@ MATERIAL_BS = 0.001
 
 
 def run(store: Store, dry_run: bool = False, run_id: str | None = None) -> dict:
-    run_id = run_id or new_run_id()
-    out = {"run_id": run_id, "started_at": utcnow(), "code_version": code_version(), "mode": "dwd", "status": "failed", "sources": {"dwd": {"error": "aborted"}}}
-    try:
+    def make():
         con, _ = catalog(store)
-        tables = Builder(con).build()
-        con.close()
-        prev = json.loads(store.get(CURRENT)) if store.exists(CURRENT) else None
-        # the same code on more data must not give fewer rows; new rules may, within reason
-        keep = 0.95 if prev and prev.get("code_version") == code_version() else 0.8
-        for name, n in (prev or {}).get("rows", {}).items():
-            if name != "quality" and len(tables.get(name, ())) < keep * n:
-                tables["quality"].append({"check_name": "table_shrank", "severity": "error", "detail": f"{name}: {n} -> {len(tables.get(name, ()))} rows"})
-        rows = {k: len(v) for k, v in tables.items()}
-        errors = [f"{q['check_name']} {q.get('company_id') or ''} {q.get('metric') or ''} {q['detail']}".replace("  ", " ") for q in tables["quality"] if q["severity"] == "error"]
-        out.update(rows=rows, checks={f"{s}:{n}": c for (s, n), c in sorted(Counter((q["severity"], q["check_name"]) for q in tables["quality"]).items())})
-        out["sources"] = {"dwd": {"ok": not errors, **({"errors": errors} if errors else {})}}
-        out["status"] = "failed" if errors else "succeeded"
-        if not dry_run and not errors:
-            publish(store, run_id, tables, {"build": run_id, "code_version": code_version(), "built_at": utcnow(), "rows": rows, "previous": prev and prev["build"]})
-        elif errors and not dry_run:
-            store.put("dwd/_failed.json", json.dumps(out, indent=1).encode(), overwrite=True)
-        out["tables"] = tables
-    finally:
-        out["finished_at"] = utcnow()
-        if not dry_run:
-            store.put(f"runs/{run_id}.json", json.dumps({k: v for k, v in out.items() if k != "tables"}, indent=1).encode())
-    return out
-
-
-def publish(store: Store, run_id: str, tables: dict[str, list[dict]], pointer: dict):
-    for name, rows in tables.items():
-        with tempfile.TemporaryDirectory() as tmp:
-            p = os.path.join(tmp, "t.parquet")
-            write_parquet(p, TABLES[name], rows)
-            with open(p, "rb") as f:
-                store.put(f"dwd/build={run_id}/{name}.parquet", f.read(), overwrite=True)
-    store.put(CURRENT, json.dumps(pointer, indent=1).encode(), overwrite=True)
-    keep = {f"dwd/build={b}/" for b in (run_id, pointer["previous"]) if b}
-    for k in store.list("dwd/"):
-        if k.startswith("dwd/build=") and k[:k.index("/", 4) + 1] not in keep:
-            store.delete(k)
-
-
+        try:
+            return Builder(con).build()
+        finally:
+            con.close()
+    return publish.run(store, "dwd", TABLES, make, dry_run, run_id)

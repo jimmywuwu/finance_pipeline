@@ -50,7 +50,7 @@ def build(store: Store, db: str = ":memory:") -> tuple[duckdb.DuckDBPyConnection
         glob = root + pattern if isinstance(store, S3Store) else os.path.join(root, pattern)
         con.execute(f"CREATE OR REPLACE VIEW meta.{name} AS SELECT * FROM {reader}('{glob}', union_by_name=true)")
         made.append(f"meta.{name}")
-    made += dwd_views(con, store)
+    made += dwd_views(con, store) + dws_views(con, store)
     return con, made
 
 
@@ -78,3 +78,15 @@ def dwd_views(con: duckdb.DuckDBPyConnection, store: Store) -> list[str]:
             WHERE is_latest AND period_type IN ('{flow}', 'I'){only} GROUP BY company_id, fiscal_year{extra}
             HAVING count(*) FILTER (metric IN ('net_income', 'revenue')) > 0""")
     return [f"dwd.{t}" for t in (*cur["rows"], "fct_financial_latest", "fct_financial_asof(ts)", "financial_quarterly", "financial_annual")]
+
+
+def dws_views(con: duckdb.DuckDBPyConnection, store: Store) -> list[str]:
+    """dws.* of the live build, and ads.* (the schools' rules, computed on read)."""
+    if not store.exists("dws/_current.json"):
+        return []
+    from .ads.rules import views
+    cur = json.loads(store.get("dws/_current.json"))
+    con.execute("CREATE SCHEMA IF NOT EXISTS dws")
+    for t in cur["rows"]:
+        con.execute(f"CREATE OR REPLACE VIEW dws.{t} AS SELECT * FROM read_parquet('{store.uri(f'dws/build={cur["build"]}/{t}.parquet')}', hive_partitioning = false)")
+    return [f"dws.{t}" for t in cur["rows"]] + views(con)

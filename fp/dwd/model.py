@@ -7,7 +7,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from statistics import median
 from zoneinfo import ZoneInfo
 
-from .metrics import FORMULAS, METRICS, SPLIT_OVERRIDES
+from .metrics import COVER, FORMULAS, METRICS, SPLIT_OVERRIDES
 
 NY = ZoneInfo("America/New_York")
 ANNUAL_FORMS = ("10-K", "10-K405", "10-KT", "20-F")
@@ -24,6 +24,11 @@ class Period:
     start: date
     end: date
     inferred: bool = False  # no 10-Q was filed for it (e.g. NXP before 2019)
+
+    @property
+    def weeks(self) -> int:
+        """13, or 14 in the long quarter of a 53-week year: about 7% more of everything that adds up over time."""
+        return round(((self.end - self.start).days + 1) / 7)
 
     @property
     def calendar(self) -> tuple[int, int]:
@@ -100,6 +105,11 @@ def locate(cal: list[Period], start: date | None, end: date, kind: str) -> tuple
     if (p.fiscal_quarter == 2 and 160 <= days <= 200) or (p.fiscal_quarter == 3 and 250 <= days <= 290):
         return "YTD", p, first
     return None
+
+
+def locate_cover(cal: list[Period], day: date) -> tuple[str, Period, None] | None:
+    p = max((p for p in cal if p.end <= day), key=lambda p: p.end, default=None)
+    return ("I", p, None) if p and (day - p.end).days <= 110 else None
 
 
 # ---------- splits ----------
@@ -241,7 +251,7 @@ def same_concept_as_the_year(best: dict, stats: dict):
 def fix_filer_errors(obs: dict[Key, list[Version]], stats: dict):
     """Mistakes in the structured data itself (the printed reports are right). Only those that prove themselves are touched."""
     # share counts filed in thousands or millions without saying so
-    for metric in ("shares_basic", "shares_diluted"):
+    for metric in ("shares_basic", "shares_diluted", "shares_outstanding"):
         vs = [o for k, seq in obs.items() if k[0] == metric for o in seq]
         typical = median(o.value for o in vs) if vs else 0
         for o in vs:
@@ -294,7 +304,7 @@ def company_financials(symbol: str, facts: list[dict], cal: list[Period], splits
             d = METRICS[m]
             if f["unit"] != d.unit:
                 continue
-            loc = locate(cal, f["period_start"], f["period_end"], d.kind)
+            loc = locate_cover(cal, f["period_end"]) if f["concept"] == COVER else locate(cal, f["period_start"], f["period_end"], d.kind)
             if loc is None:
                 stats["not_a_fiscal_period"] += 1
                 continue

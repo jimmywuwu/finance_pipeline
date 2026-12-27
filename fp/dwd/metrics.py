@@ -54,6 +54,7 @@ METRICS: dict[str, Metric] = {
     "eps_diluted": _m("avg", "USD/shares", "EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted", core=True),
     "shares_basic": _m("avg", "shares", "WeightedAverageNumberOfSharesOutstandingBasic"),
     "shares_diluted": _m("avg", "shares", "WeightedAverageNumberOfDilutedSharesOutstanding", core=True),
+    "shares_outstanding": _m("stock", "shares", "EntityCommonStockSharesOutstanding", weak=("CommonStockSharesOutstanding",)),
     # balance sheet
     "cash": _m("stock", "USD", "CashAndCashEquivalentsAtCarryingValue", weak=("CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",), core=True),
     "short_term_investments": _m("stock", "USD", "ShortTermInvestments", "MarketableSecuritiesCurrent",
@@ -75,6 +76,9 @@ METRICS: dict[str, Metric] = {
     "equity": _m("stock", "USD", "StockholdersEquity", weak=("StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",), core=True),
     "liabilities_and_equity": _m("stock", "USD", "LiabilitiesAndStockholdersEquity"),
 }
+
+# Printed on the cover, counted some weeks after the period it belongs to
+COVER = "EntityCommonStockSharesOutstanding"
 
 # metric -> alternatives; each is a list of (sign, metric). Used only where a company does not report the metric itself.
 FORMULAS: dict[str, list[list[tuple[int, str]]]] = {
