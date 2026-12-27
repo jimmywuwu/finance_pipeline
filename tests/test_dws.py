@@ -145,3 +145,11 @@ def test_segments_growth_comparison_and_point_in_time(lake):
         return [dict(zip(names, r)) for r in cur.fetchall()]
     text = "\n".join(segments(q, "MRVL", datetime(2024, 1, 1)))
     assert "| Datacenter | 0.0 | 0.0 | +100.0% |" in text and "└ Hyperscale" in text and "**MRVL**" in text and segments(q, "BBB", datetime(2024, 1, 1)) == []
+
+
+def test_a_build_older_than_the_code_does_not_stop_the_next_one(tmp_path):
+    store = LocalStore(str(tmp_path / "old"))
+    old = {k: {c: t for c, t in cols.items() if c != "superseded_at"} for k, cols in dwd.TABLES.items()}
+    publish.publish(store, "dwd", old, "r0", {k: [] for k in old}, {"build": "r0", "previous": None, "rows": dict.fromkeys(old, 0)})
+    made = dwd_views(duckdb.connect(), store)
+    assert "dwd.fct_segment_revenue" in made and "dws.segment_quarterly" not in made
