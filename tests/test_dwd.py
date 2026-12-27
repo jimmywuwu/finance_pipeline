@@ -230,3 +230,11 @@ def test_views_wide_and_point_in_time(lake):
     assert con.sql("SELECT revenue, first_known_at, last_changed_at, revised FROM dwd.financial_annual").fetchall() == [(2602.5, dt("2016-07-21"), dt("2018-03-29"), ["revenue"])]
     assert con.sql("SELECT value FROM dwd.fct_financial_asof('2017-01-15')").fetchall() == [(2725.8,)]
     assert con.sql("SELECT count(*) FROM dwd.fct_financial_asof('2016-01-15')").fetchone() == (0,)
+
+
+def test_half_year_filed_under_the_wrong_year_is_dropped():  # (real) Intel, 10-Q of August 2024
+    cal = m.fiscal_calendar([D("2021-12-25"), D("2022-12-31"), D("2023-12-30")], [D("2022-07-02"), D("2023-07-01")])
+    fin, _ = m.company_financials("INTC", [
+        fact("Revenues", "2021-12-26", "2022-07-02", 33674.0, "2022-07-28", "a"), fact("Revenues", "2023-01-01", "2023-07-01", 24664.0, "2023-07-27", "b"),
+        fact("Revenues", "2021-12-26", "2022-07-02", 24664.0, "2024-08-01", "c")], cal, {})
+    assert [v.value for v in fin["revenue", "YTD", 2022, 2]] == [33674.0]

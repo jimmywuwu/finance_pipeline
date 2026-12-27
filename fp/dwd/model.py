@@ -252,35 +252,33 @@ def fix_filer_errors(obs: dict[Key, list[Version]], stats: dict):
                     stats["shares_scale_fixed"] += 1
                     break
     first = {k: min(seq, key=lambda o: o.known_at) for k, seq in obs.items()}
-    drop = set()
+    drop: set[tuple[Key, str]] = set()
     for (metric, t, fy, q), seq in obs.items():
-        if t != "Q" or METRICS[metric].kind != "flow":
+        if METRICS[metric].kind != "flow":
             continue
         own, nxt = first[metric, t, fy, q], first.get((metric, t, fy + 1, q))
         ytd, q1 = first.get((metric, "YTD", fy, q)), first.get((metric, "Q", fy, 1))
         for o in seq:
-            # a year's quarters filed under the dates of the year before (Amazon, annual report 2012)
+            # numbers of one year filed under the dates of the year before (Amazon's quarters in its 2012 annual report)
             if nxt and o.value == nxt.value and differs(o.value, own.value, 0.02) and nxt.known_at < o.known_at:
-                drop.update((x, fy, n, o.accession) for n in (1, 2, 3, 4) for x in (METRICS if metric in ("revenue", "net_income") else [metric]))
+                also = METRICS if metric in ("revenue", "net_income") else [metric]
+                drop.update(((x, t, fy, n), o.accession) for n in ((1, 2, 3, 4) if t == "Q" else (q,)) for x in also)
             # six or nine months filed as three
-            if ytd and q1 and q > 1 and o.value == ytd.value and abs(q1.value) > 0.01 * abs(o.value):
-                drop.add((metric, fy, q, o.accession))
+            if t == "Q" and ytd and q1 and q > 1 and o.value == ytd.value and abs(q1.value) > 0.01 * abs(o.value):
+                drop.add(((metric, t, fy, q), o.accession))
     # a loss per share filed without its minus sign: net income of the same period decides
-    for (metric, t, fy, q), seq in obs.items():
-        if metric in ("eps_basic", "eps_diluted"):
-            ni = {o.value > 0 for o in obs.get(("net_income", t, fy, q), ())}
+    for key, seq in obs.items():
+        if key[0] in ("eps_basic", "eps_diluted"):
+            ni = {o.value > 0 for o in obs.get(("net_income", *key[1:]), ())}
             if len(ni) == 1:
-                for o in seq:
-                    if (o.value > 0) not in ni and any(x.value * o.value < 0 for x in seq):
-                        drop.add((metric, fy, q, o.accession))
-    for (metric, t, fy, q), seq in list(obs.items()):
-        if t == "Q" or metric.startswith("eps"):
-            keep = [o for o in seq if (metric, fy, q, o.accession) not in drop or (t != "Q" and not metric.startswith("eps"))]
-            stats["wrong_tag_dropped"] += len(seq) - len(keep)
-            if keep:
-                obs[metric, t, fy, q] = keep
-            else:
-                del obs[metric, t, fy, q]
+                drop.update((key, o.accession) for o in seq if (o.value > 0) not in ni and any(x.value * o.value < 0 for x in seq))
+    for key, seq in list(obs.items()):
+        keep = [o for o in seq if (key, o.accession) not in drop]
+        stats["wrong_tag_dropped"] += len(seq) - len(keep)
+        if keep:
+            obs[key] = keep
+        else:
+            del obs[key]
 
 
 def company_financials(symbol: str, facts: list[dict], cal: list[Period], splits) -> tuple[dict[Key, list[Version]], dict[str, int]]:
