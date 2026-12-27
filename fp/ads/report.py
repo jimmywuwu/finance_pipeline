@@ -28,7 +28,7 @@ def table(head, rows):
 
 
 def segments(q, company: str, known_at) -> list[str]:
-    """Revenue by category, and the same market at other companies, as far as it was public with the newest report used on this page."""
+    """Revenue by category, and the same market at other companies, as far as it was public by the close of that day."""
     if not q("SELECT 1 FROM information_schema.tables WHERE table_schema = 'dws' AND table_name = 'segment_quarterly'"):
         return []
     rows, out = q("SELECT * FROM dws.segment_quarterly_asof(?) WHERE company_id = ? ORDER BY period_end DESC, revenue DESC", known_at, company), []
@@ -61,7 +61,7 @@ def segments(q, company: str, known_at) -> list[str]:
             latest.setdefault(r["company_id"], r)
         body = [[f"**{c}**" if c == company else c, "" if r["fit"] == "same" else "⚠️ 範圍較大", *(usd(cell[c, *k]["revenue"]) if (c, *k) in cell else "—" for k in cq), pct(r["yoy"], True), pct(r["share_of_revenue"])]
                 for c, r in sorted(latest.items(), key=lambda x: (x[1]["fit"] != "same", -x[1]["revenue"]))]
-        out += [f"## {title}：和其他公司比（對齊日曆季度）", table(["", "", *(f"{y} Q{n}" for y, n in cq), "最近一季年增", "佔營收"], body), *("- " + f"{c}：{r['note']}" for c, r in latest.items())]
+        out += [f"## {title}：和其他公司比（對齊日曆季度）", table(["", "", *(f"{y} Q{n}" for y, n in cq), "最近一季年增", "佔營收"], body), *(f"- {c}：{latest[c]['note']}" for c in sorted(latest))]
     return out
 
 
@@ -101,7 +101,7 @@ def report(con, company: str, day: str | None = None) -> str:
             LEFT JOIN (SELECT fiscal_year, fiscal_quarter, arg_max(eps_q, known_at) AS eps_q FROM dws.dws_fundamental WHERE company_id = ? AND known_at <= ?::TIMESTAMP GROUP BY ALL) USING (fiscal_year, fiscal_quarter)
             WHERE first_known_at <= ?::TIMESTAMP ORDER BY fiscal_year DESC, fiscal_quarter DESC LIMIT 8""", company, company, v["known_at"], v["known_at"])][::-1]), "第四季 EPS 是估計值：全年減前三季。"]
 
-    out += segments(q, company, v["known_at"])
+    out += segments(q, company, f"{d} 20:00:00")
 
     out += ["## 估值", table(["", "目前", "在自己十年中的位置"], [
         ["市值", usd(v["market_cap"]), ""], ["EV／營收", num(v["ev_sales"]), pct(v["ev_sales_pct_10y"])], ["本益比（近四季）", num(v["pe_ttm"]), ""],

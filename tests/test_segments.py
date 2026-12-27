@@ -99,3 +99,18 @@ def test_fourth_quarter_and_categories_changed_later():
     rows, _ = sg.segment_revenue(fs, CAL, totals)
     a = {(r["fiscal_quarter"], r["version"]): (r["value"] / 1e6, r["quality"]) for r in rows if r["category"] == "a" and r["period_type"] == "Q"}
     assert a[1, 1] == (60, "ok") and a[1, 2] == (70, "ok") and a[4, 1] == (80, "older_basis")
+
+
+def test_old_and_new_categories_of_one_period():  # (real) Marvell, fiscal 2027: four markets became one
+    old = [f(f"x:{k}Member", "2025-02-01", "2025-04-30", v, "a", "2025-05-30") for k, v in (("DataCenter", 60), ("Consumer", 25), ("Carrier", 15))]
+    new = [f(f"x:{k}Member", "2025-02-01", "2025-04-30", v, "b", "2026-05-30") for k, v in (("DataCenter", 60), ("Other", 40))]
+    rows, _ = sg.segment_revenue(old + new, CAL, {("Q", 2026, 1): [100e6]})
+    assert {r["category"]: r["superseded_at"] and r["superseded_at"].year for r in rows} == {"datacenter": None, "other": None, "consumer": 2026, "carrier": 2026}
+
+
+def test_a_fourth_quarter_that_cannot_be_is_marked():  # (real) Broadcom, fiscal 2025: subscriptions came out at minus 0.9 billion
+    fs = [f(f"x:{k}Member", "2025-02-01", "2025-10-31", v, "q", "2025-11-30") for k, v in (("Product", 150), ("Service", 150))]
+    fs += [f(f"x:{k}Member", "2025-02-01", "2026-01-31", v, "k", "2026-03-15") for k, v in (("Product", 260), ("Service", 140))]
+    rows, _ = sg.segment_revenue(fs, CAL, {("YTD", 2026, 3): [300e6], ("FY", 2026, 4): [400e6]})
+    assert {(r["category"], r["quality"]) for r in rows if r["period_type"] == "Q"} == {("product", "mixed_basis"), ("service", "mixed_basis")}
+    assert sg.name("nvda:GraphicsSegmentMember") == sg.name("nvda:GraphicsMember")

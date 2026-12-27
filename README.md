@@ -90,6 +90,19 @@ DWD 事實 ──→ DWS 共用指標（每個指標只有一種算法）──�
 - 規則與門檻在 `fp/ads/rules.py`，改了立即生效，不必重算。`source` 標明門檻來自原著、依原著調整，或我們自訂。
 - 流派之間的前提互相矛盾，所以沒有總分。
 
+### 分部門營收
+
+| 表 | 內容 |
+|---|---|
+| `dwd.fct_segment_revenue` | 每家公司自己公布的產品與部門營收，每次改動一個版本 |
+| `dws.segment_quarterly`、`segment_quarterly_asof(ts)` | 單季營收、年增、佔營收 |
+| `ads.segment_compare`、`segment_compare_asof(ts)` | 跨公司對照（目前只有資料中心），用 `calendar_year`、`calendar_quarter` 對齊 |
+
+- 加起來等於總營收的那組類別是 `level = 'top'`，其他是 `detail`（例如 NVDA 的雲端大客戶是資料中心的一部分）。加總時用 `level = 'top' AND NOT superseded`。
+- 公司改分類後，被取代的類別標 `superseded`，不和新的硬接。
+- 第四季是全年減前九個月。年報同時換了定義時，這個數字沒有意義，標 `mixed_basis` 並留空。
+- 哪個類別可以和哪個比，是判斷，寫在 `fp/ads/segments.py`。AVGO 只公布整個半導體部門，標為 `broader`，不能當成 AI 營收。
+
 加一家公司：在 `fp/universe.py` 加代號，再執行一次 ingest、`fp dwd`、`fp dws`。換過 SEC 註冊號的要另外填 `PREDECESSORS`；漏填時 `dwd.quality` 會有 `history_starts_late`。
 
 ## 使用

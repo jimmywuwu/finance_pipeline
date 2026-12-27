@@ -15,15 +15,16 @@ THEMES = {"data_center": "資料中心"}
 def views(con) -> list[str]:
     """Computed on read, for any point in time; dws.* is what was measured, ads.* adds the mapping above."""
     con.execute("CREATE SCHEMA IF NOT EXISTS dws; CREATE SCHEMA IF NOT EXISTS ads")
-    # older_basis: the year-ago or current number belongs to categories that were changed afterwards, so growth has no meaning
+    # older_basis: the categories of that year were changed afterwards, so growth has no meaning; mixed_basis: the number itself has none
+    # superseded: the company has since split the same quarter differently. Add up only level = 'top' AND NOT superseded
     con.execute("""CREATE OR REPLACE MACRO dws.segment_quarterly_asof(ts) AS TABLE
         WITH s AS (SELECT * FROM dwd.fct_segment_revenue WHERE period_type = 'Q' AND known_at <= ts::TIMESTAMP
                 QUALIFY row_number() OVER (PARTITION BY company_id, axis, category, fiscal_year, fiscal_quarter ORDER BY version DESC) = 1),
             r AS (SELECT company_id, fiscal_year, fiscal_quarter, value FROM dwd.fct_financial WHERE metric = 'revenue' AND period_type = 'Q' AND known_at <= ts::TIMESTAMP
                 QUALIFY row_number() OVER (PARTITION BY company_id, fiscal_year, fiscal_quarter ORDER BY version DESC) = 1)
-        SELECT s.company_id, s.axis, s.category, s.label, s.level, s.parent, s.fiscal_year, s.fiscal_quarter, s.period_end, s.calendar_year, s.calendar_quarter, s.value AS revenue,
-            CASE WHEN y.value > 0 AND 'older_basis' NOT IN (s.quality, y.quality) THEN s.value / y.value - 1 END AS yoy, s.value / nullif(r.value, 0) AS share_of_revenue,
-            s.source, s.quality, s.version > 1 AS changed_later, s.known_at
+        SELECT s.company_id, s.axis, s.category, s.label, s.level, s.parent, s.fiscal_year, s.fiscal_quarter, s.period_end, s.calendar_year, s.calendar_quarter, CASE WHEN s.quality <> 'mixed_basis' THEN s.value END AS revenue,
+            CASE WHEN y.value > 0 AND s.quality = 'ok' AND y.quality = 'ok' THEN s.value / y.value - 1 END AS yoy, CASE WHEN s.quality <> 'mixed_basis' THEN s.value / nullif(r.value, 0) END AS share_of_revenue,
+            s.source, s.quality, s.version > 1 AS changed_later, coalesce(s.superseded_at <= ts::TIMESTAMP, false) AS superseded, s.known_at
         FROM s LEFT JOIN s y ON y.company_id = s.company_id AND y.axis = s.axis AND y.category = s.category AND y.fiscal_year = s.fiscal_year - 1 AND y.fiscal_quarter = s.fiscal_quarter
         LEFT JOIN r ON r.company_id = s.company_id AND r.fiscal_year = s.fiscal_year AND r.fiscal_quarter = s.fiscal_quarter""")
     con.execute("CREATE OR REPLACE VIEW dws.segment_quarterly AS SELECT * FROM dws.segment_quarterly_asof(TIMESTAMP '9999-01-01')")
