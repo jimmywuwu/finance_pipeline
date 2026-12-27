@@ -88,6 +88,9 @@ class Snapshot:
 
     def eps(self, i):
         x = self.quarter("eps_diluted", i)
+        if x is None and i % 4 == 0:  # the year less three quarters, so preferred dividends stay deducted and four quarters make the year
+            parts = [self.v("eps_diluted", "FY", (i - 1) // 4, 4), *(self.quarter("eps_diluted", i - k) for k in (1, 2, 3))]
+            x = parts[0] - sum(parts[1:]) if None not in parts else None
         return x if x is not None else ratio(self.quarter("net_income", i), self.shares_diluted(i))
 
     def eps_core(self, i):
