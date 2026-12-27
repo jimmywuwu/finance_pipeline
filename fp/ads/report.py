@@ -50,6 +50,9 @@ def report(con, company: str, day: str | None = None) -> str:
     if f["net_income_ttm"] is not None and f["operating_income_ttm"] and abs(f["net_income_ttm"] - f["operating_income_ttm"] * 0.79) > 0.4 * abs(f["operating_income_ttm"]):
         out.append("> 淨利和本業獲利差距很大，可能有一次性損益或異常稅額；看本益比時以「本業」那一行為準。")
 
+    if f["weeks_vs_last_year"]:
+        out.append(f"> 這一季比去年同季{'多' if f['weeks_vs_last_year'] > 0 else '少'}一週，營收年增率約有 7 個百分點來自天數，沒有調整。")
+
     out += ["## 各季", table(["季度", "營收", "營收年增", "營業利益", "淨利", "單季 EPS"], [
         [f"FY{r['fiscal_year']} Q{r['fiscal_quarter']}", usd(r["revenue"]), pct(r["yoy"], True), usd(r["operating_income"]), usd(r["net_income"]), num(r["eps_diluted"], 2)]
         for r in q("""SELECT * FROM (SELECT *, revenue / lag(revenue, 4) OVER (ORDER BY fiscal_year, fiscal_quarter) - 1 AS yoy FROM dwd.financial_quarterly WHERE company_id = ?)

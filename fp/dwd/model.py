@@ -26,6 +26,11 @@ class Period:
     inferred: bool = False  # no 10-Q was filed for it (e.g. NXP before 2019)
 
     @property
+    def weeks(self) -> int:
+        """13, or 14 in the long quarter of a 53-week year: about 7% more of everything that adds up over time."""
+        return round(((self.end - self.start).days + 1) / 7)
+
+    @property
     def calendar(self) -> tuple[int, int]:
         """Calendar quarter that holds the middle of the period, so quarters of different companies can be compared."""
         mid = self.start + (self.end - self.start) / 2

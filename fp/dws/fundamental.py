@@ -26,6 +26,7 @@ COLUMNS = {
     # balance sheet
     "cash_and_investments": "DOUBLE", "total_debt": "DOUBLE", "long_term_debt": "DOUBLE", "net_current_assets": "DOUBLE", "current_ratio": "DOUBLE", "equity": "DOUBLE",
     "tangible_equity": "DOUBLE", "total_liabilities": "DOUBLE", "debt_to_capital": "DOUBLE", "inventory_days": "DOUBLE",
+    "weeks_vs_last_year": "INTEGER",  # +1: this quarter is a week longer than the one it is compared with, -1: shorter
     "shares": "DOUBLE", "shares_basis": "VARCHAR",
     "warnings": "VARCHAR[]",
 }

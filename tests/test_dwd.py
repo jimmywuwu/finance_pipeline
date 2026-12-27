@@ -32,6 +32,7 @@ def test_calendar_labels_and_open_year():
     by = {(p.fiscal_year, p.fiscal_quarter): p for p in MRVL_CAL}
     assert by[2017, 4].start == D("2016-10-30") and by[2017, 4].end == D("2017-01-28")
     assert by[2018, 4].end == D("2018-02-03")  # a 53-week year that ends in February is still fiscal 2018
+    assert (by[2018, 3].weeks, by[2018, 4].weeks) == (13, 14)
     assert by[2019, 1].end == D("2018-05-05") and (2019, 2) not in by  # the open year has only what was filed
     assert by[2017, 3].calendar == (2016, 3)  # Aug-Oct is compared with the calendar third quarter
 

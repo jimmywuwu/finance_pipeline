@@ -19,7 +19,7 @@ TABLES = {
                     "fiscal_year_end_month": "INTEGER"},
     "dim_company_cik": {"company_id": "VARCHAR", "cik": "BIGINT", "name": "VARCHAR", "is_current": "BOOLEAN", "first_filing": "DATE", "last_filing": "DATE"},
     "dim_fiscal_period": {"company_id": "VARCHAR", "fiscal_year": "INTEGER", "fiscal_quarter": "INTEGER", "period_start": "DATE", "period_end": "DATE",
-                          "calendar_year": "INTEGER", "calendar_quarter": "INTEGER", "inferred": "BOOLEAN"},
+                          "calendar_year": "INTEGER", "calendar_quarter": "INTEGER", "weeks": "INTEGER", "inferred": "BOOLEAN"},
     "fct_financial": {"company_id": "VARCHAR", "metric": "VARCHAR", "period_type": "VARCHAR", "fiscal_year": "INTEGER", "fiscal_quarter": "INTEGER",
                       "period_start": "DATE", "period_end": "DATE", "calendar_year": "INTEGER", "calendar_quarter": "INTEGER",
                       "version": "INTEGER", "is_latest": "BOOLEAN", "known_at": "TIMESTAMP", "value": "DOUBLE", "value_reported": "DOUBLE",
@@ -122,7 +122,7 @@ class Builder:
             r["fiscal_year_end_month"] = Counter((p.end - m.timedelta(days=7)).month for p in cal if p.fiscal_quarter == 4).most_common(1)[0][0] if cal else None
             for p in cal:
                 self.t["dim_fiscal_period"].append({"company_id": c, "fiscal_year": p.fiscal_year, "fiscal_quarter": p.fiscal_quarter, "period_start": p.start,
-                                                    "period_end": p.end, "calendar_year": p.calendar[0], "calendar_quarter": p.calendar[1], "inferred": p.inferred})
+                                                    "period_end": p.end, "calendar_year": p.calendar[0], "calendar_quarter": p.calendar[1], "weeks": p.weeks, "inferred": p.inferred})
 
     def financials(self):
         self.actions = _rows(self.con, "SELECT * FROM ods.corporate_action_latest")

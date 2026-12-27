@@ -89,6 +89,7 @@ def make(con) -> dict[str, list[dict]]:
             FROM dwd.fct_financial WHERE period_type <> 'YTD' ORDER BY company_id, metric, period_type, fiscal_year, fiscal_quarter, version""").fetchall():
         fin[c][metric, p, fy, q].append(Version(known, value, quality=quality))
     ends = {(c, fy, q): e for c, fy, q, e in con.execute("SELECT company_id, fiscal_year, fiscal_quarter, period_end FROM dwd.dim_fiscal_period").fetchall()}
+    weeks = {(c, fy, q): w for c, fy, q, w in con.execute("SELECT company_id, fiscal_year, fiscal_quarter, weeks FROM dwd.dim_fiscal_period").fetchall()}
     prices = defaultdict(list)
     for r in rows(con, "SELECT company_id, trade_date, close, dividend FROM dwd.fct_price_daily WHERE company_id IS NOT NULL ORDER BY trade_date"):
         prices[r["company_id"]].append(r)
@@ -101,6 +102,8 @@ def make(con) -> dict[str, list[dict]]:
             continue
         for i, r in enumerate(hist):
             r.update(company_id=c, effective_date=reaction_day(r["known_at"], days), is_latest=i == len(hist) - 1, period_end=ends.get((c, r["fiscal_year"], r["fiscal_quarter"])))
+            now, then = (weeks.get((c, r["fiscal_year"] - k, r["fiscal_quarter"])) for k in (0, 1))
+            r["weeks_vs_last_year"] = now - then if now and then else None
             fy = r["fiscal_quarter"] == 4 and fin[c].get(("eps_diluted", "FY", r["fiscal_year"], 4))
             if r["is_latest"] and fy and r["eps_ttm"] is not None and abs(r["eps_ttm"] - fy[-1].value) > max(0.02, 0.05 * abs(fy[-1].value)):
                 note("eps_ttm_differs_from_year", "warn", c, "eps_ttm", f"FY{r['fiscal_year']}", f"four quarters {r['eps_ttm']:.2f}, year {fy[-1].value:.2f}")
