@@ -2,7 +2,7 @@
 import pytest
 
 from fp.sources.base import ContractError
-from fp.sources.sec_filing_text import SecFilingText, sections, to_text
+from fp.sources.sec_filing_text import SecFilingText, document_url, sections, to_text
 
 TENK = """<html><head><title>x</title></head><body><div style="display: none"><p>hidden <b>facts</p></div>
 <table><tr><td>Item 1.</td><td>Business</td><td>3</td></tr><tr><td>Item 1A.</td><td>Risk Factors</td><td>9</td></tr></table>
@@ -50,3 +50,9 @@ def test_a_report_with_only_an_index_of_items_is_kept_whole():
     doc = b"<p>" + b"</p><p>".join([b"Our transformation. " * 40] * 5) + b"</p><p>Item 1. Business pages 4-9</p><p>Item 1A. Risk Factors page 50</p>"
     rows = SecFilingText().parse(doc, "1_a_annual")["sec_filing_item"]
     assert [r["item"] for r in rows] == ["all"] and "transformation" in rows[0]["text"]
+
+
+def test_a_complete_submission_of_before_2001_gives_its_first_document():
+    assert document_url(5, "0001-00-7", "0001.txt").endswith("/5/0001007/0001-00-7.txt") and document_url(5, "0001-00-7", "a10-k.txt").endswith("/a10-k.txt")
+    doc = "<SEC-DOCUMENT>x\n<SEC-HEADER>h</SEC-HEADER>\n<DOCUMENT>\n<TYPE>10-K\nITEM 1. BUSINESS\nWe make chips.\n</DOCUMENT>\n<DOCUMENT>\n<TYPE>EX-27\nITEM 9. exhibit\n</DOCUMENT>"
+    assert [r["item"] for r in sections(to_text(doc.encode()))] == ["1"]

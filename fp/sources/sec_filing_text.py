@@ -18,6 +18,13 @@ HEADING = re.compile(r"^(?:part\s+[iv]+\s*[.,:|–—-]*\s*)?items?\s*(\d{1,2}(?
 REFERENCE = re.compile(r"^(of|in|and|to|or|above|below|is|are|as|which|for|under|has|shall|will|hereof|herein)\b|^[,;)”\"]", re.I)  # "Item 7 of this report", not a heading
 
 
+def document_url(cik: int, accession: str, doc: str) -> str:
+    """Before 2001 the index names a file ("0001.txt") that EDGAR does not serve; the complete submission is there."""
+    if re.fullmatch(r"\d{4}\.txt", doc):
+        doc = f"{accession}.txt"
+    return f"https://www.sec.gov/Archives/edgar/data/{cik}/{accession.replace('-', '')}/{doc}"
+
+
 class _Text(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -58,6 +65,8 @@ def to_text(body: bytes) -> str:
         s = body.decode("utf-8")
     except UnicodeDecodeError:
         s = body.decode("cp1252", "replace")
+    if "<SEC-HEADER>" in s[:5000]:  # a complete submission: its first document is the report, the rest are exhibits
+        s = s.split("<DOCUMENT>", 2)[1].split("</DOCUMENT>")[0] if "<DOCUMENT>" in s else s
     if re.search(r"<(html|body|div|p|font)\b", s[:200_000], re.I):
         p = _Text()
         p.feed(s)
@@ -109,7 +118,7 @@ class SecFilingText(Source):
             kind = "annual" if form in ANNUAL else "event"
             key = f"{cik}_{acc}_{kind}"
             if cik in (every if kind == "annual" else events) and key not in done:
-                out.append(Target(key, f"https://www.sec.gov/Archives/edgar/data/{cik}/{acc.replace('-', '')}/{doc}", "html", h))
+                out.append(Target(key, document_url(cik, acc, doc), "html", h))
         return out[:MAX_PER_RUN]
 
     def parse(self, body, target_key):

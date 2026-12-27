@@ -99,7 +99,8 @@ def dwd_views(con: duckdb.DuckDBPyConnection, store: Store) -> list[str]:
 def text_views(con) -> list[str]:
     """The words of the filings with company, dates and, for events, what the share did on the first day it could react."""
     con.execute("""CREATE OR REPLACE VIEW dwd.filing_text AS SELECT f.company_id, f.form, f.filing_date, f.report_date, t.item, t.title, t.chars, t.text, t.position, t.kind, f.accession_number, f.reaction_date,
-        'https://www.sec.gov/Archives/edgar/data/' || t.cik || '/' || replace(f.accession_number, '-', '') || '/' || f.primary_document AS url
+        'https://www.sec.gov/Archives/edgar/data/' || t.cik || '/' || replace(f.accession_number, '-', '') || '/' ||
+            CASE WHEN regexp_full_match(f.primary_document, '[0-9]{4}[.]txt') THEN f.accession_number || '.txt' ELSE f.primary_document END AS url
         FROM ods.sec_filing_item_latest t JOIN dwd.fct_filing f ON f.cik = t.cik AND f.accession_number = t.accession_number""")
     con.execute("""CREATE OR REPLACE VIEW dwd.company_event AS SELECT t.*, p.return_1d AS reaction FROM dwd.filing_text t
         LEFT JOIN dwd.fct_price_daily p ON p.symbol = t.company_id AND p.trade_date = t.reaction_date WHERE t.kind = 'event'""")
