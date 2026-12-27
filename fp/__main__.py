@@ -117,7 +117,9 @@ def main(argv=None):
         for q in filter(str.strip, a.query.split(";")):  # one connection for all of them: opening the lake is the slow part
             try:
                 r = con.sql(q)
-                if r is not None:
+                if r is not None and len(r.columns) == 1 and str(r.types[0]) == "VARCHAR":  # text is for reading: whole, not cut to the width of a table
+                    print("\n".join(x or "" for x, in r.fetchall()))
+                elif r is not None:
                     r.show(max_rows=60, max_width=220)
             except Exception as e:
                 failed += 1

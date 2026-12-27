@@ -91,7 +91,19 @@ def dwd_views(con: duckdb.DuckDBPyConnection, store: Store) -> list[str]:
     if "fct_segment_revenue" in cur["rows"]:  # not in builds made before this table existed
         from .ads.segments import views
         more = _computed(con, views)
+    if con.execute("SELECT 1 FROM information_schema.tables WHERE table_schema = 'ods' AND table_name = 'sec_filing_item_latest'").fetchone():
+        more += _computed(con, text_views)
     return more + [f"dwd.{t}" for t in (*cur["rows"], "fct_financial_latest", "fct_financial_asof(ts)", "financial_quarterly", "financial_annual")]
+
+
+def text_views(con) -> list[str]:
+    """The words of the filings with company, dates and, for events, what the share did on the first day it could react."""
+    con.execute("""CREATE OR REPLACE VIEW dwd.filing_text AS SELECT f.company_id, f.form, f.filing_date, f.report_date, t.item, t.title, t.chars, t.text, t.position, t.kind, f.accession_number, f.reaction_date,
+        'https://www.sec.gov/Archives/edgar/data/' || t.cik || '/' || replace(f.accession_number, '-', '') || '/' || f.primary_document AS url
+        FROM ods.sec_filing_item_latest t JOIN dwd.fct_filing f ON f.cik = t.cik AND f.accession_number = t.accession_number""")
+    con.execute("""CREATE OR REPLACE VIEW dwd.company_event AS SELECT t.*, p.return_1d AS reaction FROM dwd.filing_text t
+        LEFT JOIN dwd.fct_price_daily p ON p.symbol = t.company_id AND p.trade_date = t.reaction_date WHERE t.kind = 'event'""")
+    return ["dwd.filing_text", "dwd.company_event"]
 
 
 def dws_views(con: duckdb.DuckDBPyConnection, store: Store) -> list[str]:

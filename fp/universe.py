@@ -28,6 +28,8 @@ ISSUER_TICKERS = list(ROLES)
 
 # Companies whose filings are read one by one for revenue by segment, product and region (the companyfacts API has totals only)
 SEGMENT_TICKERS = ["MRVL", "AVGO", "NVDA"]
+# Companies whose 8-Ks are read (hundreds each); annual reports are read for every issuer
+EVENT_TICKERS = ["MRVL"]
 
 # Market context: O'Neil "M", Dalio cross-asset, Simons clean bars.
 BENCHMARKS = ["^GSPC", "SPY", "QQQ", "^SOX", "SOXX", "SMH"]
