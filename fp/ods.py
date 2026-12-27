@@ -39,6 +39,7 @@ from .storage import Store
 LINEAGE = {"_raw_sha256": "VARCHAR", "_target": "VARCHAR", "_parser_version": "VARCHAR", "_first_seen_at": "TIMESTAMP", "_run_id": "VARCHAR",
            "_seq": "BIGINT", "_op": "VARCHAR", "_row_id": "VARCHAR"}
 COMMIT_ROWS = 200_000  # buffered rows that trigger a commit in the middle of a source (keeps memory bounded)
+COMMIT_SNAPSHOTS = 100  # the same for parsed snapshots: a long first load that is cut off keeps what it has
 
 
 def utcnow() -> str:
@@ -245,7 +246,7 @@ class Engine:
         self.puts[self.done_key(src, sha)] = rec
         self.parse_log.add(rec)
         out.parsed += 1
-        if sum(map(len, self.rows.values())) >= COMMIT_ROWS:
+        if sum(map(len, self.rows.values())) >= COMMIT_ROWS or len(self.puts) >= 2 * COMMIT_SNAPSHOTS:
             self.commit(src)
 
     def previous(self, src: Source, target: str) -> dict | None:

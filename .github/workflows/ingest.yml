@@ -10,16 +10,19 @@ on:
         description: "Sources, separated by spaces (empty = all)"
         default: ""
       dwd_only:
-        description: "Skip fetching, only rebuild DWD from the stored ODS"
+        description: "Skip fetching, only rebuild DWD and DWS from the stored ODS"
         type: boolean
         default: false
       sql:
         description: "Read only: queries to run instead of an ingest, separated by ';' (results are in the run summary)"
         default: ""
+      report:
+        description: "Read only: tickers to write a one-page report on, separated by spaces (it is in the run summary)"
+        default: ""
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.sql && format('query-{0}', github.run_id) || 'ingest' }} # read-only queries neither wait for an ingest nor push one out of the queue
+  group: ${{ (inputs.sql || inputs.report) && format('query-{0}', github.run_id) || 'ingest' }} # read-only queries neither wait for an ingest nor push one out of the queue
   cancel-in-progress: false
 jobs:
   ingest:
@@ -39,6 +42,7 @@ jobs:
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
       SOURCES: ${{ inputs.sources }}
       SQL: ${{ inputs.sql }}
+      REPORT: ${{ inputs.report }}
     steps:
       - name: Check settings
         run: |
@@ -61,15 +65,23 @@ jobs:
             { echo '```'; python dist/fp.pyz sql "$q" 2>&1 || touch failed; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
           done <<< "$SQL"
           [ ! -e failed ]
+      - name: Report
+        if: inputs.report != ''
+        run: |
+          read -ra tickers <<< "$REPORT"
+          python dist/fp.pyz report "${tickers[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Ingest
-        if: inputs.sql == '' && !inputs.dwd_only
+        if: inputs.sql == '' && inputs.report == '' && !inputs.dwd_only
         run: |
           read -ra sources <<< "$SOURCES"
           python dist/fp.pyz ingest "${sources[@]}"
       - name: Build DWD # also after a failed source: the other sources are still new
-        if: always() && !cancelled() && inputs.sql == '' && steps.package.outcome == 'success'
+        if: always() && !cancelled() && inputs.sql == '' && inputs.report == '' && steps.package.outcome == 'success'
         run: python dist/fp.pyz dwd
+      - name: Build DWS # from the live DWD, also when today's DWD was held back
+        if: always() && !cancelled() && inputs.sql == '' && inputs.report == '' && steps.package.outcome == 'success'
+        run: python dist/fp.pyz dws
       - name: Status
-        if: always() && !cancelled() && inputs.sql == ''
+        if: always() && !cancelled() && inputs.sql == '' && inputs.report == ''
         run: |
           { echo '```'; python dist/fp.pyz status; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"

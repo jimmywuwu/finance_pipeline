@@ -5,6 +5,7 @@ from datetime import date, datetime
 import duckdb
 import pytest
 
+from fp import publish
 from fp.catalog import dwd_views
 from fp.dwd import build as b
 from fp.dwd import model as m
@@ -224,7 +225,7 @@ def test_views_wide_and_point_in_time(lake):
     fin, _ = m.company_financials("MRVL", facts, MRVL_CAL, {})
     rows = [{"company_id": "MRVL", "metric": k[0], "period_type": k[1], "fiscal_year": k[2], "fiscal_quarter": k[3], "period_end": D(y[1]), "version": i, "is_latest": i == len(vs),
              "known_at": v.known_at, "value": v.value, "revised": True, "source": v.source, "quality": v.quality} for k, vs in fin.items() for i, v in enumerate(vs, 1)]
-    b.publish(lake, "r1", {**{t: [] for t in b.TABLES}, "fct_financial": rows}, {"build": "r1", "previous": None, "rows": {t: 0 for t in b.TABLES}})
+    publish.publish(lake, "dwd", b.TABLES, "r1", {**{t: [] for t in b.TABLES}, "fct_financial": rows}, {"build": "r1", "previous": None, "rows": {t: 0 for t in b.TABLES}})
     con = duckdb.connect()
     dwd_views(con, lake)
     assert con.sql("SELECT revenue, first_known_at, last_changed_at, revised FROM dwd.financial_annual").fetchall() == [(2602.5, dt("2016-07-21"), dt("2018-03-29"), ["revenue"])]
