@@ -19,7 +19,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ingest # two runs must not write state/ at the same time
+  group: ${{ inputs.sql && format('query-{0}', github.run_id) || 'ingest' }} # read-only queries neither wait for an ingest nor push one out of the queue
   cancel-in-progress: false
 jobs:
   ingest:

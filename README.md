@@ -53,7 +53,7 @@ SELECT * FROM dwd.fct_revision WHERE company_id = 'MRVL';             -- 哪些�
 - `period_type`：`Q` 單季、`YTD` 前六或九個月、`FY` 全年、`I` 期末餘額。
 - `value` 已換算成目前的股數（只影響每股數字與股數），`value_reported` 是申報原值，`split_factor` 是換算倍數。
 - `known_at`（UTC）：這個版本公開的時間。推算值以最後一個輸入公開的時間為準。
-- `revised`：和第一次公布的數字差超過 0.5%。寬表的 `revised` 欄列出該期被改過的科目。
+- `revised`：和第一次公布的數字差超過 0.5%。寬表的 `revised` 欄列出該期被改過的科目。寬表的 `first_known_at` 是該期營收或淨利第一次公開的時間，`last_changed_at` 是這一列最後一次有數字變動的時間。
 - `source`：`reported` 或 `derived`，算法在 `derivation`。第四季公司通常不單獨申報，由全年減前九個月得到；第四季的每股盈餘與加權股數不能這樣算，所以多半留空。
 - `quality`：`mixed_basis` 表示推算用的兩個數字可能是不同口徑；`sum_differs_from_year` 表示四季加總和全年不符，通常是公司只重編了全年；`scale_fixed`、`sign_fixed` 表示申報檔把單位或正負號標錯，已修正（原值在 `value_reported`）。前兩種會列在寬表的 `basis_warning`。
 

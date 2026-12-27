@@ -228,7 +228,7 @@ class Builder:
                     self.note("newest_period_missing", "warn", c, metric, f"FY{newest.fiscal_year}Q{newest.fiscal_quarter}", f"period ended {newest.end}")
             for (metric, t, fy, q), vs in fin.items():
                 v = vs[-1]
-                per = f"FY{fy}" + ("" if t == "FY" else f"Q{q}")
+                per = f"FY{fy}" + {"FY": "", "YTD": f" {3 * q}M"}.get(t, f"Q{q}")
                 if t == "FY" and METRICS[metric].kind == "flow":
                     qs = [last(metric, "Q", fy, i) for i in (1, 2, 3, 4)]
                     if all(qs) and abs(sum(x.value for x in qs) - v.value) > 0.01 * max(abs(v.value), 1e8):

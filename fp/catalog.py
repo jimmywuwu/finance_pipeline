@@ -73,6 +73,8 @@ def dwd_views(con: duckdb.DuckDBPyConnection, store: Store) -> list[str]:
     for name, flow, extra in (("financial_quarterly", "Q", ", fiscal_quarter, calendar_year, calendar_quarter"), ("financial_annual", "FY", "")):
         only = " AND fiscal_quarter = 4" if flow == "FY" else ""
         con.execute(f"""CREATE OR REPLACE VIEW dwd.{name} AS SELECT company_id, fiscal_year{extra}, max(period_end) AS period_end,
-            min(known_at) FILTER (metric = 'net_income') AS known_at, {cols}, {marks}
-            FROM dwd.fct_financial_latest WHERE period_type IN ('{flow}', 'I'){only} GROUP BY company_id, fiscal_year{extra}""")
+            min(first_known_at) FILTER (metric IN ('net_income', 'revenue')) AS first_known_at, max(known_at) AS last_changed_at, {cols}, {marks}
+            FROM (SELECT *, min(known_at) OVER (PARTITION BY company_id, metric, period_type, fiscal_year, fiscal_quarter) AS first_known_at FROM dwd.fct_financial)
+            WHERE is_latest AND period_type IN ('{flow}', 'I'){only} GROUP BY company_id, fiscal_year{extra}
+            HAVING count(*) FILTER (metric IN ('net_income', 'revenue')) > 0""")
     return [f"dwd.{t}" for t in (*cur["rows"], "fct_financial_latest", "fct_financial_asof(ts)", "financial_quarterly", "financial_annual")]

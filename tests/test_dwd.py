@@ -215,3 +215,18 @@ def test_near_equivalents_never_replace_the_real_concept_and_payments_are_positi
         fact("PaymentsToAcquirePropertyPlantAndEquipment", "2016-01-31", e, -11.9, "2016-06-01", "a")], MRVL_CAL, {})
     assert [v.value for v in fin["cash", "I", 2017, 1]] == [100.0]
     assert [(v.value, v.reported, v.quality) for v in fin["capex", "Q", 2017, 1]] == [(11.9, -11.9, "sign_fixed")]
+
+
+def test_views_wide_and_point_in_time(lake):
+    """Real Builder output shape, published and read back through the catalog."""
+    y = ("2015-02-01", "2016-01-30")
+    facts = [fact("Revenues", *y, v, k, a, "10-K") for v, k, a in ((2725.8, "2016-07-21", "A"), (2602.5, "2018-03-29", "C"))]
+    fin, _ = m.company_financials("MRVL", facts, MRVL_CAL, {})
+    rows = [{"company_id": "MRVL", "metric": k[0], "period_type": k[1], "fiscal_year": k[2], "fiscal_quarter": k[3], "period_end": D(y[1]), "version": i, "is_latest": i == len(vs),
+             "known_at": v.known_at, "value": v.value, "revised": True, "source": v.source, "quality": v.quality} for k, vs in fin.items() for i, v in enumerate(vs, 1)]
+    b.publish(lake, "r1", {**{t: [] for t in b.TABLES}, "fct_financial": rows}, {"build": "r1", "previous": None, "rows": {t: 0 for t in b.TABLES}})
+    con = duckdb.connect()
+    dwd_views(con, lake)
+    assert con.sql("SELECT revenue, first_known_at, last_changed_at, revised FROM dwd.financial_annual").fetchall() == [(2602.5, dt("2016-07-21"), dt("2018-03-29"), ["revenue"])]
+    assert con.sql("SELECT value FROM dwd.fct_financial_asof('2017-01-15')").fetchall() == [(2725.8,)]
+    assert con.sql("SELECT count(*) FROM dwd.fct_financial_asof('2016-01-15')").fetchone() == (0,)
