@@ -2,6 +2,7 @@
 ods.<table>_asof(ts) (the snapshots as we knew them at ts), ods.<table> (the stored changes, _op '+' / '-') and meta.* (fetch/parse manifests, runs, quarantine). Views only: the lake stays the source of truth."""
 from __future__ import annotations
 
+import json
 import os
 from urllib.parse import urlparse
 
@@ -49,4 +50,29 @@ def build(store: Store, db: str = ":memory:") -> tuple[duckdb.DuckDBPyConnection
         glob = root + pattern if isinstance(store, S3Store) else os.path.join(root, pattern)
         con.execute(f"CREATE OR REPLACE VIEW meta.{name} AS SELECT * FROM {reader}('{glob}', union_by_name=true)")
         made.append(f"meta.{name}")
+    made += dwd_views(con, store)
     return con, made
+
+
+def dwd_views(con: duckdb.DuckDBPyConnection, store: Store) -> list[str]:
+    """dwd.* of the live build, plus one-row-per-period wide views and point-in-time access."""
+    if not store.exists("dwd/_current.json"):
+        return []
+    from .dwd.metrics import METRICS
+    cur = json.loads(store.get("dwd/_current.json"))
+    con.execute("CREATE SCHEMA IF NOT EXISTS dwd")
+    for t in cur["rows"]:
+        con.execute(f"CREATE OR REPLACE VIEW dwd.{t} AS SELECT * FROM read_parquet('{store.uri(f'dwd/build={cur["build"]}/{t}.parquet')}')")
+    con.execute("CREATE OR REPLACE VIEW dwd.fct_financial_latest AS SELECT * FROM dwd.fct_financial WHERE is_latest")
+    con.execute("""CREATE OR REPLACE MACRO dwd.fct_financial_asof(ts) AS TABLE SELECT * FROM dwd.fct_financial WHERE known_at <= ts::TIMESTAMP
+        QUALIFY row_number() OVER (PARTITION BY company_id, metric, period_type, fiscal_year, fiscal_quarter ORDER BY version DESC) = 1""")
+    cols = ", ".join(f"max(value) FILTER (metric = '{x}') AS {x}" for x in METRICS)
+    # revised / estimated name the metrics of the row that were changed later, or computed from inputs that may not match
+    marks = ("list_sort(list(DISTINCT metric) FILTER (revised)) AS revised, "
+             "list_sort(list(DISTINCT metric) FILTER (quality <> 'ok')) AS mixed_basis")
+    for name, flow, extra in (("financial_quarterly", "Q", ", fiscal_quarter, calendar_year, calendar_quarter"), ("financial_annual", "FY", "")):
+        only = " AND fiscal_quarter = 4" if flow == "FY" else ""
+        con.execute(f"""CREATE OR REPLACE VIEW dwd.{name} AS SELECT company_id, fiscal_year{extra}, max(period_end) AS period_end,
+            min(known_at) FILTER (metric = 'net_income') AS known_at, {cols}, {marks}
+            FROM dwd.fct_financial_latest WHERE period_type IN ('{flow}', 'I'){only} GROUP BY company_id, fiscal_year{extra}""")
+    return [f"dwd.{t}" for t in (*cur["rows"], "fct_financial_latest", "fct_financial_asof(ts)", "financial_quarterly", "financial_annual")]

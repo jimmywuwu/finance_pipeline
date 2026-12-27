@@ -2,6 +2,7 @@
 
   fp ingest [SOURCE ...] [--only KEY,...]   fetch + parse (default: all sources, in dependency order)
   fp reparse [SOURCE ...]                   rebuild ODS from raw/ for the current parser versions
+  fp dwd [--dry-run]                        rebuild the cleaned model (dwd.*) from ODS and publish it if its checks pass
   fp accept SOURCE SHA --by NAME --reason   release a reviewed snapshot from quarantine
   fp raw SOURCE SHA                         print a stored payload exactly as it was received
   fp status [-n N]                          recent runs, quarantine
@@ -36,6 +37,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("ingest"); p.add_argument("sources", nargs="*"); p.add_argument("--only", default="")
     p = sub.add_parser("reparse"); p.add_argument("sources", nargs="*")
+    p = sub.add_parser("dwd"); p.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("accept"); p.add_argument("source"); p.add_argument("sha"); p.add_argument("--by", required=True); p.add_argument("--reason", required=True)
     p = sub.add_parser("raw"); p.add_argument("source"); p.add_argument("sha")
     p = sub.add_parser("status"); p.add_argument("-n", type=int, default=5)
@@ -53,6 +55,15 @@ def main(argv=None):
         summary = run(cfg, store, pick(a.sources), only=only or None, replay=a.cmd == "reparse")
         print(json.dumps(summary, indent=1))
         return 0 if summary["status"] == "succeeded" else 1
+
+    if a.cmd == "dwd":
+        from .dwd.build import run as build_dwd
+        out = build_dwd(store, dry_run=a.dry_run)
+        for q in out.pop("tables", {}).get("quality", []):
+            if q["severity"] != "info":
+                print("  ".join(str(q[k]) for k in ("severity", "check_name", "company_id", "metric", "period", "detail") if q.get(k)))
+        print(json.dumps(out, indent=1))
+        return 0 if out["status"] == "succeeded" else 1
 
     if a.cmd == "accept":
         qk = f"quarantine/{a.source}/{a.sha}.json"
