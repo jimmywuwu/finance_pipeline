@@ -114,3 +114,18 @@ def test_a_fourth_quarter_that_cannot_be_is_marked():  # (real) Broadcom, fiscal
     rows, _ = sg.segment_revenue(fs, CAL, {("YTD", 2026, 3): [300e6], ("FY", 2026, 4): [400e6]})
     assert {(r["category"], r["quality"]) for r in rows if r["period_type"] == "Q"} == {("product", "mixed_basis"), ("service", "mixed_basis")}
     assert sg.name("nvda:GraphicsSegmentMember") == sg.name("nvda:GraphicsMember")
+
+
+def test_fourth_quarter_of_a_category_whose_quarters_came_later():  # (real) Marvell, fiscal 2026, communications and other
+    ends = [("2025-02-01", "2025-04-30", "2026-05-30"), ("2025-05-01", "2025-07-31", "2026-08-30"), ("2025-08-01", "2025-10-31", "2026-11-30")]
+    fs = [f(f"x:{k}Member", "2025-02-01", "2026-01-31", v, "k", "2026-03-15") for k, v in (("A", 300), ("B", 130))]
+    fs += [f(f"x:{k}Member", s, e, v, f"n{i}", known) for i, (s, e, known) in enumerate(ends) for k, v in (("A", 70), ("B", 30))]
+    rows, _ = sg.segment_revenue(fs, CAL, {("FY", 2026, 4): [430e6], ("Q", 2026, 4): [130e6]})
+    assert [(r["value"] / 1e6, r["quality"], r["known_at"].month) for r in rows if r["fiscal_quarter"] == 4 and r["period_type"] == "Q"] == [(90, "ok", 11), (40, "ok", 11)]
+
+
+def test_fourth_quarters_that_do_not_make_the_total():
+    fs = [f(f"x:{k}Member", "2025-02-01", "2025-10-31", v, "q", "2025-11-30") for k, v in (("A", 100), ("B", 150))]
+    fs += [f(f"x:{k}Member", "2025-02-01", "2026-01-31", v, "k", "2026-03-15") for k, v in (("A", 200), ("B", 200))]
+    rows, _ = sg.segment_revenue(fs, CAL, {("FY", 2026, 4): [400e6], ("Q", 2026, 4): [100e6]})
+    assert {r["quality"] for r in rows if r["period_type"] == "Q"} == {"mixed_basis"}

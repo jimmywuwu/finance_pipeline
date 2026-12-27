@@ -84,7 +84,7 @@ def segment_revenue(facts: list[dict], cal: list[m.Period], totals: dict) -> tup
         if not lv and len(g) > 1:
             odd.append((axis, ptype, fy, q))
         if lv:
-            sets[axis, ptype, fy, q].append((next(iter(g.values()))["known_at"], set(g)))
+            sets[axis, ptype, fy, q].append((next(iter(g.values()))["known_at"], set(g), {k for k in g if lv[k][0] == "top"}))
         for k, f in g.items():
             obs[axis, k, ptype, fy, q].append(m.Version(f["known_at"], f["value"], reported=f["value"], concept=f["concept"], accession=acc))
             info[axis, k, ptype, fy, q, acc] = (*lv.get(k, (None, None)), f["member"])
@@ -92,18 +92,23 @@ def segment_revenue(facts: list[dict], cal: list[m.Period], totals: dict) -> tup
     for (axis, k, ptype, fy, q), year in list(series.items()):
         if ptype != "FY":
             continue
-        got = []
+        got, before, quarters = [], series.get((axis, k, "FY", fy - 1, 4), []), [series.get((axis, k, "Q", fy, i)) for i in (1, 2, 3)]
+
+        def fourth(v, t, first_nine, rule, quality="ok"):
+            got.append(m.Version(t, v.value - first_nine, source="derived", rule=rule, quality=quality, concept=v.concept, accession=v.accession))
+            info[axis, k, "Q", fy, 4, v.accession] = info[axis, k, "FY", fy, 4, v.accession]
+
         for v in year:  # only when the year itself changes: quarters recast later belong to another set of categories
             nine = m.at(series.get((axis, k, "YTD", fy, 3), []), v.known_at)
-            three = [m.at(series.get((axis, k, "Q", fy, i), []), v.known_at) for i in (1, 2, 3)]
+            three = [m.at(x or [], v.known_at) for x in quarters]
             if nine or all(three):
-                got.append(m.Version(v.known_at, v.value - (nine.value if nine else sum(x.value for x in three)), source="derived",
-                                     rule="FY - 9M" if nine else "FY - Q1 - Q2 - Q3", concept=v.concept, accession=v.accession))
-                info[axis, k, "Q", fy, 4, v.accession] = info[axis, k, "FY", fy, 4, v.accession]
-            before = series.get((axis, k, "FY", fy - 1, 4), [])
-            recast = next((x for x in before if got and x.accession == v.accession and x.reason), None)
-            if recast and m.differs(recast.value, m.at(before, recast.known_at - m.timedelta(seconds=1)).value, m.MATERIAL):
-                got[-1].quality = "mixed_basis"  # this annual report also moved the year before to new definitions, its nine months are on the old ones
+                # an annual report that also moves the year before uses new definitions; the nine months are on the old ones
+                n = next((n for n, x in enumerate(before) if n and x.accession == v.accession), None)
+                moved = n and m.differs(before[n].value, before[n - 1].value, m.MATERIAL)
+                fourth(v, v.known_at, nine.value if nine else sum(x.value for x in three), "FY - 9M" if nine else "FY - Q1 - Q2 - Q3", "mixed_basis" if moved else "ok")
+        if not got and all(quarters):  # a new category: its quarters were only published afterwards, as comparatives
+            t = max(year[0].known_at, *(x[0].known_at for x in quarters))
+            fourth(m.at(year, t), t, sum(m.at(x, t).value for x in quarters), "FY - Q1 - Q2 - Q3")
         if got:
             later = any(x[-1].known_at > got[-1].known_at and m.differs(x[-1].value, m.at(x, got[-1].known_at).value, m.MATERIAL)
                         for i in (1, 2, 3) if (x := series.get((axis, k, "Q", fy, i))) and m.at(x, got[-1].known_at))
@@ -114,16 +119,18 @@ def segment_revenue(facts: list[dict], cal: list[m.Period], totals: dict) -> tup
     # what one category wins by a change of definition another one loses, so the whole set is marked
     for (axis, ptype, fy, q), found in sets.items():
         if ptype == "FY":
-            for _, keys in found:
-                vs = [x for k in keys for x in series.get((axis, k, "Q", fy, 4), []) if x.source == "derived"]
-                if any(x.quality == "mixed_basis" or x.value < 0 for x in vs):
+            for known, keys, top in found:
+                vs = [x for k in keys for x in series.get((axis, k, "Q", fy, 4), []) if x.source == "derived" and x.known_at == known]
+                q4 = [next((x for x in series.get((axis, k, "Q", fy, 4), []) if x.source == "derived" and x.known_at == known), None) for k in top]
+                off = all(q4) and (t := totals.get(("Q", fy, 4))) and min(abs(sum(x.value for x in q4) - v) / abs(v) for v in t) > 0.01
+                if off or any(x.quality == "mixed_basis" or x.value < 0 for x in vs):
                     for x in vs:
                         x.quality = "mixed_basis"
 
     def superseded_at(axis, k, ptype, fy, q):
         """When a later filing split the same period into a complete set without this category."""
         found = sorted(sets.get((axis, ptype, fy, q)) or (sets.get((axis, "FY", fy, 4), []) if (ptype, q) == ("Q", 4) else []), key=lambda x: x[0])
-        last = max((i for i, (_, keys) in enumerate(found) if k in keys), default=None)
+        last = max((i for i, (_, keys, _) in enumerate(found) if k in keys), default=None)
         return found[last + 1][0] if last is not None and last + 1 < len(found) else None
 
     at = {(p.fiscal_year, p.fiscal_quarter): p for p in cal}

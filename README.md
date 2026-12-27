@@ -99,7 +99,7 @@ DWD 事實 ──→ DWS 共用指標（每個指標只有一種算法）──�
 | `ads.segment_compare`、`segment_compare_asof(ts)` | 跨公司對照（目前只有資料中心），用 `calendar_year`、`calendar_quarter` 對齊 |
 
 - 加起來等於總營收的那組類別是 `level = 'top'`，其他是 `detail`（例如 NVDA 的雲端大客戶是資料中心的一部分）。加總時用 `level = 'top' AND NOT superseded`。
-- 公司改分類後，被取代的類別標 `superseded`，不和新的硬接。
+- 公司改分類後，被取代的類別標 `superseded`，不和新的硬接。剛改分類時，最近一個第四季可能還缺一部分類別。
 - 第四季是全年減前九個月。年報同時換了定義時，這個數字沒有意義，標 `mixed_basis` 並留空。
 - 哪個類別可以和哪個比，是判斷，寫在 `fp/ads/segments.py`。AVGO 只公布整個半導體部門，標為 `broader`，不能當成 AI 營收。
 
