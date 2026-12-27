@@ -14,10 +14,12 @@ class Metric:
     unit: str
     concepts: tuple[str, ...]
     core: bool = False  # a missing year is worth a warning for every company
+    weak: tuple[str, ...] = ()  # a near equivalent: used only for periods where no filing has a better concept
+    positive: bool = False  # an amount paid or used, never below zero when reported (a minus is a filing mistake)
 
 
-def _m(kind, unit, *concepts, core=False):
-    return Metric(kind, unit, concepts, core)
+def _m(kind, unit, *concepts, weak=(), **kw):
+    return Metric(kind, unit, concepts + weak, weak=weak, **kw)
 
 
 METRICS: dict[str, Metric] = {
@@ -32,28 +34,28 @@ METRICS: dict[str, Metric] = {
     "sales_marketing_expense": _m("flow", "USD", "SellingAndMarketingExpense", "MarketingExpense"),
     "general_admin_expense": _m("flow", "USD", "GeneralAndAdministrativeExpense"),
     "operating_income": _m("flow", "USD", "OperatingIncomeLoss", core=True),
-    "interest_expense": _m("flow", "USD", "InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt"),
+    "interest_expense": _m("flow", "USD", "InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt", positive=True),
     "pretax_income": _m("flow", "USD", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
                         "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"),
     "income_tax": _m("flow", "USD", "IncomeTaxExpenseBenefit"),
-    "net_income": _m("flow", "USD", "NetIncomeLoss", "ProfitLoss", core=True),
+    "net_income": _m("flow", "USD", "NetIncomeLoss", weak=("ProfitLoss",), core=True),
     # cash flow statement
     "operating_cash_flow": _m("flow", "USD", "NetCashProvidedByUsedInOperatingActivities",
-                              "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations", core=True),
-    "capex": _m("flow", "USD", "PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets", core=True),
-    "share_based_comp": _m("flow", "USD", "ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"),
-    "depreciation_amortization": _m("flow", "USD", "DepreciationDepletionAndAmortization", "DepreciationAndAmortization"),
-    "depreciation": _m("flow", "USD", "Depreciation"),
-    "amortization_intangibles": _m("flow", "USD", "AmortizationOfIntangibleAssets"),
-    "buybacks": _m("flow", "USD", "PaymentsForRepurchaseOfCommonStock"),
-    "dividends_paid": _m("flow", "USD", "PaymentsOfDividends", "PaymentsOfDividendsCommonStock"),
+                              weak=("NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",), core=True),
+    "capex": _m("flow", "USD", "PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets", positive=True, core=True),
+    "share_based_comp": _m("flow", "USD", "ShareBasedCompensation", weak=("AllocatedShareBasedCompensationExpense",), positive=True),
+    "depreciation_amortization": _m("flow", "USD", "DepreciationDepletionAndAmortization", "DepreciationAndAmortization", positive=True),
+    "depreciation": _m("flow", "USD", "Depreciation", positive=True),
+    "amortization_intangibles": _m("flow", "USD", "AmortizationOfIntangibleAssets", positive=True),
+    "buybacks": _m("flow", "USD", "PaymentsForRepurchaseOfCommonStock", positive=True),
+    "dividends_paid": _m("flow", "USD", "PaymentsOfDividends", "PaymentsOfDividendsCommonStock", positive=True),
     # per share and share counts (split-adjusted)
     "eps_basic": _m("avg", "USD/shares", "EarningsPerShareBasic", "EarningsPerShareBasicAndDiluted"),
     "eps_diluted": _m("avg", "USD/shares", "EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted", core=True),
     "shares_basic": _m("avg", "shares", "WeightedAverageNumberOfSharesOutstandingBasic"),
     "shares_diluted": _m("avg", "shares", "WeightedAverageNumberOfDilutedSharesOutstanding", core=True),
     # balance sheet
-    "cash": _m("stock", "USD", "CashAndCashEquivalentsAtCarryingValue", core=True),
+    "cash": _m("stock", "USD", "CashAndCashEquivalentsAtCarryingValue", weak=("CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",), core=True),
     "short_term_investments": _m("stock", "USD", "ShortTermInvestments", "MarketableSecuritiesCurrent",
                                  "AvailableForSaleSecuritiesDebtSecuritiesCurrent", "AvailableForSaleSecuritiesCurrent"),
     "receivables": _m("stock", "USD", "AccountsReceivableNetCurrent", "ReceivablesNetCurrent", "AccountsAndOtherReceivablesNetCurrent"),
@@ -70,7 +72,7 @@ METRICS: dict[str, Metric] = {
                        "UnsecuredDebtCurrent", "ShortTermBorrowings"),
     "debt_long_term": _m("stock", "USD", "LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations", "UnsecuredLongTermDebt"),
     "total_liabilities": _m("stock", "USD", "Liabilities"),
-    "equity": _m("stock", "USD", "StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", core=True),
+    "equity": _m("stock", "USD", "StockholdersEquity", weak=("StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",), core=True),
     "liabilities_and_equity": _m("stock", "USD", "LiabilitiesAndStockholdersEquity"),
 }
 

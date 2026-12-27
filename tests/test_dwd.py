@@ -205,3 +205,13 @@ def test_quarter_uses_the_concept_of_the_year_to_date():
         fact("AllocatedShareBasedCompensationExpense", "2016-05-01", "2016-07-30", 11.0, "2016-09-01", "b")], MRVL_CAL, {})
     v = fin["share_based_comp", "Q", 2017, 2][-1]
     assert (v.value, v.rule) == (12.0, "6M-Q1")
+
+
+def test_near_equivalents_never_replace_the_real_concept_and_payments_are_positive():
+    e = "2016-04-30"
+    fin, _ = m.company_financials("X", [
+        fact("CashAndCashEquivalentsAtCarryingValue", None, e, 100.0, "2016-06-01", "a"),
+        fact("CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", None, e, 120.0, "2017-06-01", "b"),
+        fact("PaymentsToAcquirePropertyPlantAndEquipment", "2016-01-31", e, -11.9, "2016-06-01", "a")], MRVL_CAL, {})
+    assert [v.value for v in fin["cash", "I", 2017, 1]] == [100.0]
+    assert [(v.value, v.reported, v.quality) for v in fin["capex", "Q", 2017, 1]] == [(11.9, -11.9, "sign_fixed")]

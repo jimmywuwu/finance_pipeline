@@ -69,7 +69,7 @@ def dwd_views(con: duckdb.DuckDBPyConnection, store: Store) -> list[str]:
     cols = ", ".join(f"max(value) FILTER (metric = '{x}') AS {x}" for x in METRICS)
     # revised / basis_warning name the metrics of the row that were changed later, or computed from inputs that may not match
     marks = ("list_sort(list(DISTINCT metric) FILTER (revised)) AS revised, "
-             "list_sort(list(DISTINCT metric) FILTER (quality NOT IN ('ok', 'scale_fixed'))) AS basis_warning")
+             "list_sort(list(DISTINCT metric) FILTER (quality NOT IN ('ok', 'scale_fixed', 'sign_fixed'))) AS basis_warning")
     for name, flow, extra in (("financial_quarterly", "Q", ", fiscal_quarter, calendar_year, calendar_quarter"), ("financial_annual", "FY", "")):
         only = " AND fiscal_quarter = 4" if flow == "FY" else ""
         con.execute(f"""CREATE OR REPLACE VIEW dwd.{name} AS SELECT company_id, fiscal_year{extra}, max(period_end) AS period_end,

@@ -129,7 +129,7 @@ class Version:
     factor: float = 1.0
     source: str = "reported"  # reported | derived
     rule: str | None = None  # how a derived value was made
-    quality: str = "ok"  # ok | mixed_basis | scale_fixed
+    quality: str = "ok"  # ok | mixed_basis | scale_fixed | sign_fixed
     concept: str | None = None
     accession: str | None = None
     form: str | None = None
@@ -316,6 +316,16 @@ def company_financials(symbol: str, facts: list[dict], cal: list[Period], splits
             factor = share_factor(symbol, splits, f["known_at"])
         v = f["value"] / factor if unit == "USD/shares" else f["value"] * factor
         obs[key].append(Version(f["known_at"], v, f["value"], factor, concept=f["concept"], accession=acc, form=f["form"]))
+    for key, seq in obs.items():
+        d = METRICS[key[0]]
+        good = [o for o in seq if o.concept not in d.weak]
+        if good:
+            obs[key] = good
+        if d.positive:
+            for o in obs[key]:
+                if o.value < 0:
+                    o.value, o.quality = -o.value, "sign_fixed"
+                    stats["sign_fixed"] += 1
     fix_filer_errors(obs, stats)
     # net income and total assets first: they tell a reclassification from a restatement
     base: dict[Key, list[Version]] = {}
