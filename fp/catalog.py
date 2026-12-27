@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from urllib.parse import urlparse
 
 import duckdb
@@ -54,6 +55,15 @@ def build(store: Store, db: str = ":memory:") -> tuple[duckdb.DuckDBPyConnection
     return con, made
 
 
+def _computed(con, views) -> list[str]:
+    """Views written for the newest columns. The live build may be older than the code: then they are missing until the next build, which must still be able to start."""
+    try:
+        return views(con)
+    except (duckdb.BinderException, duckdb.CatalogException) as e:
+        print(f"computed views skipped, the live build is older than the code: {str(e).splitlines()[0]}", file=sys.stderr)
+        return []
+
+
 def dwd_views(con: duckdb.DuckDBPyConnection, store: Store) -> list[str]:
     """dwd.* of the live build, plus one-row-per-period wide views and point-in-time access."""
     if not store.exists("dwd/_current.json"):
@@ -77,7 +87,11 @@ def dwd_views(con: duckdb.DuckDBPyConnection, store: Store) -> list[str]:
             FROM (SELECT *, min(known_at) OVER (PARTITION BY company_id, metric, period_type, fiscal_year, fiscal_quarter) AS first_known_at FROM dwd.fct_financial)
             WHERE is_latest AND period_type IN ('{flow}', 'I'){only} GROUP BY company_id, fiscal_year{extra}
             HAVING count(*) FILTER (metric IN ('net_income', 'revenue')) > 0""")
-    return [f"dwd.{t}" for t in (*cur["rows"], "fct_financial_latest", "fct_financial_asof(ts)", "financial_quarterly", "financial_annual")]
+    more = []
+    if "fct_segment_revenue" in cur["rows"]:  # not in builds made before this table existed
+        from .ads.segments import views
+        more = _computed(con, views)
+    return more + [f"dwd.{t}" for t in (*cur["rows"], "fct_financial_latest", "fct_financial_asof(ts)", "financial_quarterly", "financial_annual")]
 
 
 def dws_views(con: duckdb.DuckDBPyConnection, store: Store) -> list[str]:
@@ -89,4 +103,4 @@ def dws_views(con: duckdb.DuckDBPyConnection, store: Store) -> list[str]:
     con.execute("CREATE SCHEMA IF NOT EXISTS dws")
     for t in cur["rows"]:
         con.execute(f"CREATE OR REPLACE VIEW dws.{t} AS SELECT * FROM read_parquet('{store.uri(f'dws/build={cur["build"]}/{t}.parquet')}', hive_partitioning = false)")
-    return [f"dws.{t}" for t in cur["rows"]] + views(con)
+    return [f"dws.{t}" for t in cur["rows"]] + _computed(con, views)
