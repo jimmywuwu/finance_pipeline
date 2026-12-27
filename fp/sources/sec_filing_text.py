@@ -10,7 +10,7 @@ from ..universe import EVENT_TICKERS, FOCUS, ISSUER_TICKERS
 from .base import CheckResult, ContractError, Source, Target, require
 from .sec_common import SEC_NEEDS, universe_ciks
 
-MAX_PER_RUN = 300  # about 15 minutes; a backlog is worked off over several runs
+MAX_PER_RUN = 300  # about 30 minutes, half of the job's time limit; a backlog is worked off over several runs
 ANNUAL, EVENT = ("10-K", "10-K405", "10-KT", "10-K/A", "20-F"), ("8-K", "8-K/A", "8-K12B")
 BLOCK = {"p", "div", "tr", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "hr", "title"}
 VOID = {"br", "hr", "img", "input", "meta", "link", "col", "area", "base", "wbr"}
