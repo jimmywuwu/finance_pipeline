@@ -82,7 +82,9 @@ class SecSubmissions(Source):
         if not tables["sec_company"]:
             res.state = {"rows": len(rows)}
             if prev and len(rows) < prev["rows"]:
-                res.errors.append(f"filing page shrank from {prev['rows']} to {len(rows)}")
+                # EDGAR moves a few filings to the neighbouring page now and then; a real loss shows in the total on the main page
+                moved = prev["rows"] - len(rows) <= 0.05 * prev["rows"]
+                (res.warnings if moved else res.errors).append(f"filing page shrank from {prev['rows']} to {len(rows)}")
             return res
         total = tables["sec_company"][0]["total_filings"]
         res.state = {"total_filings": total, "name": tables["sec_company"][0]["name"]}

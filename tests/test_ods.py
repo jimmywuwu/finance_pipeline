@@ -227,3 +227,12 @@ def test_the_same_bytes_under_two_targets_are_both_kept(tmp_path):
             eng.parse(src, key, "f" * 64, body, "2024-01-01T00:00:00Z", Outcome())
         eng.commit(src)
     assert build(store)[0].sql("SELECT accession_number FROM ods.sec_filing_item ORDER BY 1").fetchall() == [("x",), ("y",)]
+
+
+def test_filings_moved_between_pages_are_a_warning_but_a_real_loss_is_an_error():
+    from fp.sources.sec_submissions import SecSubmissions
+    page = lambda n: {"sec_company": [], "sec_filing": [{"accession_number": str(i)} for i in range(n)]}  # noqa: E731
+    small, big = (SecSubmissions().check(page(n), "CIK0000000001-submissions-001", {"rows": 2002}) for n in (2000, 1500))
+    assert small.warnings and not small.errors and big.errors
+    main = {"sec_company": [{"total_filings": 4269, "name": "x"}], "sec_filing": []}
+    assert SecSubmissions().check(main, "CIK0000000001", {"total_filings": 4270, "name": "x"}).errors

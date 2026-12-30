@@ -93,7 +93,9 @@ def main(argv=None):
                 f"{n}:{'ERR' if 'error' in s else 'ok' if s.get('ok') else 'FAIL'}" for n, s in r["sources"].items()))
         q = [k for k in store.list("quarantine/") if k.endswith(".json") and not k.endswith(".accepted.json")]
         released = {k.replace(".accepted.json", ".json") for k in store.list("quarantine/") if k.endswith(".accepted.json")}
-        open_q = [k for k in q if k not in released]
+        # a snapshot that a later run accepted (the check was corrected) is not open any more
+        done = {k.rsplit("/", 1)[-1] for s in {k.split("/")[1] for k in q} for k in store.list(f"ods/_done/{s}/")}
+        open_q = [k for k in q if k not in released and k.rsplit("/", 1)[-1] not in done]
         print(f"\nquarantine: {len(open_q)} open, {len(released)} released")
         for k in open_q:
             e = json.loads(store.get(k))
